@@ -1,3 +1,4 @@
+import {projectFiles} from './project-files.mjs';
 import {preferences} from './preferences.mjs';
 import {quotaReader} from '../sidecars/panel/account-quota.mjs';
 import {readFile,realpath} from 'node:fs/promises';
@@ -19,7 +20,7 @@ export class Connection{
  call(method,params={}){return new Promise((resolve,reject)=>{const id=++this.id;const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('CDP timeout: '+method));},5000);this.pending.set(id,{resolve,reject,timer});try{this.ws.send(JSON.stringify({id,method,params}));}catch(e){clearTimeout(timer);this.pending.delete(id);reject(e);}});}
  dispose(){for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('CDP disconnected'));}this.pending.clear();}
 }
-export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,hostOrigin=null,preferenceFile,loadQuota=quotaReader()}={}){
+export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,hostOrigin=null,preferenceFile,files=projectFiles({roots}),loadQuota=quotaReader()}={}){
  const prefs=await preferences(preferenceFile);
  store.language=prefs.values["ce-locale"]||"zh";
  const clients=new Map();let stopped=false,busy=false;
@@ -29,7 +30,7 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
  const injected=await readFile(new URL('./injected.js',import.meta.url),'utf8');
  const stripOptions=await readFile(new URL('./strip-options.js',import.meta.url),'utf8');
  const links=await readFile(new URL('./pdf-links.js',import.meta.url),'utf8');
- const documents=(await Promise.all(['./composer-drag.js','./document-bridge.js'].map(path=>readFile(new URL(path,import.meta.url),'utf8')))).join('\n');
+ const documents=(await Promise.all(['./composer-drag.js','./file-palette.js','./document-bridge.js'].map(path=>readFile(new URL(path,import.meta.url),'utf8')))).join('\n');
  const turns=await readFile(new URL('./turn-cards.js',import.meta.url),'utf8');
  const dashboardFiles=['../assets/agy/usage.js','../sidecars/panel/usage-view.js','../sidecars/panel/cost-view.js','../sidecars/panel/app.js','./dashboard-drawer.js'];
  const dashboardSources=await Promise.all(dashboardFiles.map(file=>readFile(new URL(file,import.meta.url),'utf8')));
@@ -51,6 +52,9 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
       }
       data=true;}
     else if(q.method==='preferences')data=prefs.values;
+    else if(q.method==='fileProjects')data=await files.projects(q.args?.thread?store.detail(q.args.thread)?.cwd:null);
+    else if(q.method==='projectFolder')data=await files.list(q.args);
+    else if(q.method==='chooseProjectFolder')data=await files.choose();
     else if(q.method==='openLinkedPdf'){
       const path=q.args?.path;
       if(typeof path!=='string'||!path.toLowerCase().endsWith('.pdf')||!grantDocument)throw new Error('Not a PDF');

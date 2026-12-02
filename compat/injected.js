@@ -1,7 +1,7 @@
 (()=>{
  globalThis.__ceCleanup?.();
  const pending=new Map(),abort=new AbortController();let seq=0,activeCard=null;
- const call=(method,args={})=>new Promise((resolve,reject)=>{const id=String(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},10000);pending.set(id,{resolve,reject,timer});globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));});
+ const call=(method,args={})=>new Promise((resolve,reject)=>{const id=String(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},method==='chooseProjectFolder'?600000:10000);pending.set(id,{resolve,reject,timer});globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));});
  globalThis.__ceResolve=(id,data,error)=>{const p=pending.get(id);if(!p)return;clearTimeout(p.timer);pending.delete(id);error?p.reject(new Error(error)):p.resolve(data);};
  const host=document.createElement('div');host.id='codex-enhancer';const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');style.textContent=globalThis.__ceAssets.css;shadow.append(style);
  const strip=document.createElement('div');strip.className='strip';strip.textContent='Codex · …';shadow.append(strip);
@@ -26,6 +26,7 @@
      globalThis.__ceTransport.refreshThread?.();
      window.dispatchEvent(new Event('ce-active-thread'));
    }
+   globalThis.__ceFilePaletteMount?.(input);
    layout();
  }
  const close=()=>{pinned=false;panel.hidden=true;activeCard=null;for(const b of strip.querySelectorAll('[data-card]'))b.setAttribute('aria-expanded','false');};

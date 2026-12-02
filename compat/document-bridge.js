@@ -31,6 +31,8 @@
   const closeDashboard=globalThis.installCodexDashboardDrawer(transport);
   picker.addEventListener('change',async()=>{try{const paths=await resolveFiles(picker.files);if(paths[0])openPage(await transport.call('openDocument',{path:paths[0]}),pendingPage);}catch(error){alert(error.message);}finally{picker.value='';pendingPage=1;}},{signal:abort.signal});
   picker.addEventListener('cancel',()=>{pendingPage=1;},{signal:abort.signal});
-  installComposerDrag(globalThis.codexComposer,abort.signal);
+  const fileRows=new WeakMap();
+  const insertFile=installComposerDrag(globalThis.codexComposer,abort.signal,fileRows);
+  installFilePalette(globalThis.codexComposer,transport,abort.signal,fileRows,insertFile);
   globalThis.__ceDocumentCleanup=()=>{abort.abort();closeDashboard();dialog?.remove();picker.remove();delete globalThis.__ceDroppedFiles;delete transport.openDashboard;delete globalThis.__ceDocumentCleanup;};
 })();

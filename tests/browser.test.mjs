@@ -1,3 +1,5 @@
+import {projectFiles} from '../compat/project-files.mjs';
+import {mkdir} from 'node:fs/promises';
 import {verifyComposerDrag} from './composer-drag.fixture.mjs';
 import {pdfFixture} from './pdf-fixture.mjs';
 import {execFileSync} from 'node:child_process';
@@ -29,8 +31,10 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await c.call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
  await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
  const shot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(join(profile,'dashboard.png'),Buffer.from(shot.data,'base64'));if(process.env.CE_SCREENSHOT)await writeFile(process.env.CE_SCREENSHOT,Buffer.from(shot.data,'base64'));
- await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
- await verifyComposerDrag(c,evaluate,id);
+ const projectA=join(profile,'First project'),projectB=join(profile,'Other project');
+ await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
+ await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
+ await verifyComposerDrag(c,evaluate,id,projectB);
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
  const drawer='document.querySelector("#codex-enhancer-dashboard")?.shadowRoot';
  await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));

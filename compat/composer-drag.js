@@ -1,12 +1,12 @@
 // Sources are native Codex controls; external DataTransfer payloads are never
 // interpreted as local paths. The composer owns reference serialization.
-function installComposerDrag(composer, signal) {
+function installComposerDrag(composer, signal, paletteRows) {
   const tabSelector = '[data-tab-id^="file:"],[data-tab-id^="text-editor:"],[data-tab-id^="artifact:"]';
   const rowSelector = '[data-app-action-sidebar-thread-id]';
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const marked = 'ce-composer-drag-target';
   const options = {capture:true, signal};
-  let drag, highlighted, suppressClick, pendingTimer, noticeTimer, notice;
+  let preview, drag, highlighted, suppressClick, noticeTimer, notice;
 
   function propsAt(element, find) {
     const key=Object.keys(element).find(name=>name.startsWith('__reactFiber$'));
@@ -34,22 +34,22 @@ function installComposerDrag(composer, signal) {
     if(/^(?:%2f|[a-z]%3a%(?:2f|5c)|%5c%5c)/i.test(path)){
       try{path=decodeURIComponent(path);}catch{return;}
     }
-    return absoluteFile(path);
+    return pathReference(path);
   }
-  function absoluteFile(path) {
+  function pathReference(path,matchType='file') {
     if(typeof path!=='string')return;
     if(/^\/[a-z]:[\\/]/i.test(path))path=path.slice(1);
     if(!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)||/[\u0000-\u001f]/.test(path))return;
-    const label=path.split(/[\\/]/).pop();
-    if(label)return {kind:'file',path,fsPath:path,label,matchType:'file'};
+    const label=path.split(/[\\/]/).filter(Boolean).at(-1)||path;
+    return {kind:'path',path,fsPath:path,label,matchType};
   }
-  function treeFile(event) {
+  function treeItem(event) {
     // A document-level listener sees FILE-TREE-CONTAINER, even when the user
     // grabs a filename. The composed path identifies the actual shadow row.
     const path=event.composedPath();
     const tree=path.find(el=>el.localName==='file-tree-container');
     if(!tree?.closest('[data-app-shell-tab-panel-controller=right]'))return;
-    const row=path.find(el=>el.matches?.('[data-type=item][data-item-type=file][data-item-path]'));
+    const row=path.find(el=>el.matches?.('[data-type=item][data-item-type][data-item-path]'));
     if(!row||row.getRootNode().host!==tree)return;
     if(path.slice(0,path.indexOf(row)).some(el=>el.matches?.('button,[role=button],input,[aria-haspopup],[data-item-action]')))return;
 
@@ -58,14 +58,39 @@ function installComposerDrag(composer, signal) {
     const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
     // Section and folder labels are localized. Only the host's mapping can
     // identify the file consistently in both Changed Files and All Files.
-    const data=absoluteFile(paths?.get?.(row.dataset.itemPath));
+    const type=row.dataset.itemType;
+    if(!['file','folder','directory'].includes(type))return;
+    const key=row.dataset.itemPath;
+    const mapped=paths?.get?.(key)??(type!=='file'?paths?.get?.(key.replace(/\/$/,'')):null);
+    const data=pathReference(mapped,type==='file'?'file':'directory');
     if(data)return {node:row,data};
   }
   function source(event) {
-    const item=treeFile(event);
+    const item=treeItem(event);
     if(item)return item;
     const target=event.target;
     if(!target?.closest||target.closest('input,textarea,[contenteditable=true],button[aria-haspopup],[role=menu], [data-tab-close]'))return;
+    const paletteRow=event.composedPath().find(el=>paletteRows.has(el));
+    if(paletteRow){
+      const entry=paletteRows.get(paletteRow);
+      const data=pathReference(entry.path,entry.matchType);
+      if(data)return {node:paletteRow,data,palette:paletteRow.getRootNode().host};
+    }
+    const link=target.closest('[data-file-reference][data-prompt-link-href],a[href^="file:"]');
+    if(link){
+      let path=link.dataset.promptLinkHref||link.getAttribute('href');
+      if(/^file:/i.test(path)){
+        try{
+          const url=new URL(path);
+          if(url.hostname&&url.hostname!=='localhost')return;
+          path=decodeURIComponent(url.pathname);
+        }catch{return;}
+      }
+      if(!path.startsWith('//')){
+        const data=pathReference(path,/[\\/]$/.test(path)?'directory':'file');
+        if(data)return {node:link,data};
+      }
+    }
     const button=target.closest('button');
     const tab=target.closest(tabSelector);
     if(tab?.closest('[data-app-shell-tab-controller=right]')&&
@@ -93,26 +118,45 @@ function installComposerDrag(composer, signal) {
     if(!root.contains(hit)){
       // The native tab sorter covers the window and captures the pointer on
       // <html>. During that gesture the composer can disappear from hit tests.
-      if(drag?.data.kind!=='file'||!drag.moved||document.querySelector('dialog[open],[aria-modal=true]'))return;
+      if(drag?.data.kind!=='path'||!drag.moved||document.querySelector('dialog[open],[aria-modal=true]'))return;
       if(getComputedStyle(hit).cursor==='grabbing')drag.shellCover=true;
-      const captured=drag.shellCover&&(getComputedStyle(hit).cursor==='grabbing'||
-        hit===document.documentElement||hit===document.body||
-        (event.type==='pointerup'&&event.target===document.documentElement&&highlighted===root));
+      const captured=(event.type==='pointerup'&&event.target===document.documentElement)||drag.shellCover&&(getComputedStyle(hit).cursor==='grabbing'||
+        hit===document.documentElement||hit===document.body);
       const r=root.getBoundingClientRect();
       if(!captured||event.clientX<r.left||event.clientX>=r.right||event.clientY<r.top||event.clientY>=r.bottom)return;
     }
     const id=composer.thread(editor);
+    return localEditor(editor,id)?{editor,root,id}:undefined;
+  }
+  function localEditor(editor,id){
     const selected=document.querySelector('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-host-id]');
     const host=editor.closest('[data-host-id]')?.dataset.hostId ||
       (selected?.dataset.appActionSidebarThreadId?.replace(/^local:/,'')===id && selected.dataset.appActionSidebarThreadHostId);
-    if(host&&host!=='local')return;
-    return {editor,root,id};
+    return !host||host==='local';
   }
   function highlight(root) {
     if(highlighted===root)return;
     highlighted?.classList.remove(marked);highlighted=root;root?.classList.add(marked);
   }
-  function clear(){drag=null;highlight(null);}
+  function showPreview(event){
+    if(drag?.data.kind!=='path')return;
+    if(drag.palette)drag.palette.setAttribute('data-dragging','');
+    if(!preview){
+      preview=document.createElement('div');
+      preview.className='ce-drag-file-name';preview.setAttribute('aria-hidden','true');
+      preview.dataset.theme=document.getElementById('codex-enhancer')?.dataset.theme||'light';
+      const icon=document.createElement('span');icon.textContent=drag.data.matchType==='directory'?'▱':'▤';
+      const label=document.createElement('span');label.textContent=drag.data.label;
+      preview.append(icon,label);document.body.append(preview);
+    }
+    preview.style.left=Math.max(4,Math.min(innerWidth-preview.offsetWidth-4,event.clientX+14))+'px';
+    preview.style.top=Math.max(4,Math.min(innerHeight-preview.offsetHeight-4,event.clientY+17))+'px';
+  }
+  function removePreview(){preview?.remove();preview=null;}
+  function clear(){
+    if(drag?.moved||drag?.html)suppressClick=drag.node;
+    drag?.palette?.removeAttribute('data-dragging');drag=null;highlight(null);removePreview();
+  }
   function report(editor) {
     notice?.remove();clearTimeout(noticeTimer);
     const lang=localStorage.getItem('ce-locale');
@@ -122,54 +166,83 @@ function installComposerDrag(composer, signal) {
     notice.style.left=Math.max(8,rect.left)+'px';notice.style.bottom=Math.max(8,innerHeight-rect.top+6)+'px';
     document.body.append(notice);noticeTimer=setTimeout(()=>notice?.remove(),2200);
   }
-  function addReference(destination,data){
+  // The source control can take focus and move the native selection before
+  // pointerup. Keep the insertion point with the exact draft it belongs to.
+  const carets=new WeakMap();
+  function remember(editor,ctl,readDOM=false){
+    const view=ctl?.view;
+    if(!view||view.isDestroyed)return;
+    let pos=view.state.selection.head??view.state.selection.to;
+    const sel=readDOM&&document.getSelection();
+    if(sel?.focusNode&&view.dom?.contains(sel.focusNode)&&view.posAtDOM){
+      try{pos=view.posAtDOM(sel.focusNode,sel.focusOffset);}catch{}
+    }
+    const caret={doc:view.state.doc,pos};
+    carets.set(editor,caret);
+    return caret;
+  }
+  function insertionPoint(editor,ctl){
+    if(!ctl)return;
+    const saved=carets.get(editor);
+    if(saved?.doc===ctl.view.state.doc&&!ctl.view.hasFocus?.())return saved;
+    return remember(editor,ctl,true);
+  }
+  document.addEventListener('focusout',event=>{
+    const editor=composer.editor();
+    if(editor?.contains(event.target))remember(editor,controllerOf(editor),true);
+  },options);
+  function addReference(destination,data,caret){
     const {editor,id}=destination;
     if(signal.aborted||editor!==composer.editor()||id!==composer.thread(editor))return;
     if(data.kind==='thread'&&data.id===id)return;
     const ctl=controllerOf(editor),selection=ctl?.view?.state?.selection;
     if(!selection||ctl.view.editable===false)return report(editor);
-    const pos=selection.to,range={range:{from:pos,to:pos}};
+    const pos=caret?.doc===ctl.view.state.doc?caret.pos:selection.head??selection.to;
+    const range={range:{from:pos,to:pos}};
     try{
-      if(data.kind==='file'&&typeof ctl.insertAtMention==='function'){
-        let present=false;
-        ctl.view.state.doc.descendants(node=>{
-          if(node.type.name==='atMention'&&(node.attrs.fsPath||node.attrs.path)===data.fsPath)present=true;
-        });
-        if(!present)ctl.insertAtMention({path:data.path,fsPath:data.fsPath,label:data.label,matchType:'file'},range);
+      if(data.kind==='path'&&typeof ctl.insertAtMention==='function'){
+        ctl.insertAtMention({path:data.path,fsPath:data.fsPath,label:data.label,matchType:data.matchType},range);
       }else if(data.kind==='thread'&&typeof ctl.insertAgentMention==='function'&&typeof ctl.getMentionedThreadReferences==='function'){
         if(ctl.getMentionedThreadReferences().some(r=>r.threadId===data.id&&(r.hostId??'local')==='local'))return;
         ctl.insertAgentMention({name:data.title,displayName:data.title,path:'thread://'+data.id+'?hostId=local'},range);
       }else return report(editor);
-      ctl.view.focus();
+      ctl.view.focus();remember(editor,ctl);
     }catch{report(editor);}
   }
   function finish(event){
     const current=drag,dest=targetAt(event);
     clear();
     if(!current||!dest||dest.editor!==current.editor||dest.id!==current.id)return;
-    suppressClick={node:current.node,until:performance.now()+450};
-    // Let native pointer handlers finish before checking the current draft for duplicates.
-    pendingTimer=setTimeout(()=>addReference(dest,current.data),0);
+    if(current.data.kind==='thread'){
+      queueMicrotask(()=>addReference(dest,current.data,current.caret));
+    }else addReference(dest,current.data,current.caret);
   }
   function moved(e){return Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>=8;}
   document.addEventListener('pointerdown',e=>{
     clear();suppressClick=null;
     if(!e.isTrusted||e.button!==0||e.isPrimary===false||e.pointerType==='touch')return;
     const item=source(e),editor=composer.editor();
-    if(item&&editor)drag={...item,editor,id:composer.thread(editor),pointer:e.pointerId,x:e.clientX,y:e.clientY};
+    if(item&&editor){
+      const caret=insertionPoint(editor,controllerOf(editor));
+      drag={...item,editor,id:composer.thread(editor),caret,pointer:e.pointerId,x:e.clientX,y:e.clientY};
+    }
   },options);
   document.addEventListener('pointermove',e=>{
     if(!drag||e.pointerId!==drag.pointer||drag.html)return;
     if(!(e.buttons&1)){clear();return;}
     if(moved(e))drag.moved=true;
-    if(drag.moved)highlight(targetAt(e)?.root);
+    if(drag.moved){showPreview(e);highlight(targetAt(e)?.root);}
   },options);
   document.addEventListener('pointerup',e=>{
     if(!drag||e.pointerId!==drag.pointer||drag.html)return;
-    if(drag.moved||moved(e))finish(e);else clear();
+    if(moved(e))drag.moved=true;
+    if(drag.moved)finish(e);else clear();
   },options);
   document.addEventListener('dragstart',e=>{
-    if(drag&&e.isTrusted&&source(e)?.node===drag.node)drag.html=true;
+    if(drag&&e.isTrusted&&source(e)?.node===drag.node){
+      drag.html=true;showPreview(e);
+      if(preview&&e.dataTransfer){e.dataTransfer.setDragImage(preview,0,0);requestAnimationFrame(removePreview);}
+    }
     else clear();
   },options);
   const nativeFile=e=>{
@@ -190,7 +263,8 @@ function installComposerDrag(composer, signal) {
     e.preventDefault();e.stopImmediatePropagation();finish(e);
   },options);
   document.addEventListener('click',e=>{
-    if(suppressClick&&performance.now()<suppressClick.until&&e.composedPath().includes(suppressClick.node)){
+    if(e.detail>0&&suppressClick&&e.composedPath().includes(suppressClick)){
+      suppressClick=null;
       e.preventDefault();e.stopImmediatePropagation();
     }
   },options);
@@ -201,6 +275,17 @@ function installComposerDrag(composer, signal) {
   window.addEventListener('blur',clear,{signal});
   const style=document.createElement('style');
   style.textContent='.'+marked+'{outline:2px solid var(--color-text-link,#399ce6);outline-offset:2px}.ce-composer-drop-notice{position:fixed;z-index:9999;pointer-events:none;padding:5px 9px;border-radius:6px;background:Canvas;color:CanvasText;font:12px system-ui}';
+  style.textContent+=`
+    .ce-drag-file-name{position:fixed;z-index:2147483646;pointer-events:none;user-select:none;box-sizing:border-box;display:flex;align-items:center;gap:8px;max-width:min(340px,88vw);padding:6px 10px;border:1px solid #c7c9cc;border-radius:7px;background:#f8f9fa;color:#202124;box-shadow:0 4px 14px #0002;font:13px/18px system-ui}
+    .ce-drag-file-name[data-theme=dark]{background:#303235;color:#f2f2f2;border-color:#595b60}
+    .ce-drag-file-name span:first-child{color:#468cca}.ce-drag-file-name span:last-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    [data-file-reference][data-prompt-link-href]{user-select:none}
+  `;
   document.head.append(style);
-  signal.addEventListener('abort',()=>{clear();clearTimeout(pendingTimer);clearTimeout(noticeTimer);notice?.remove();style.remove();},{once:true});
+  signal.addEventListener('abort',()=>{clear();clearTimeout(noticeTimer);notice?.remove();style.remove();},{once:true});
+  return path=>{
+    const editor=composer.editor(),data=pathReference(path);
+    const id=editor&&composer.thread(editor);
+    if(editor&&data&&localEditor(editor,id))addReference({editor,id},data,insertionPoint(editor,controllerOf(editor)));
+  };
 }
