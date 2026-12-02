@@ -1,0 +1,1 @@
+{"name":"codex-enhancer-sidecar","version":"1.6.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"start":"node --max-old-space-size=256 sidecars/panel/main.mjs","test":"node --test tests/*.test.mjs","launch":"node compat/launch-config.mjs","reader":"node compat/launch-config.mjs --interactive","dashboard":"node compat/launch-config.mjs --interactive"}}

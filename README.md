@@ -1,55 +1,38 @@
-# Codex 体验增强与深度阅读套件 (Codex Enhancer Kit for macOS)
+# CodexEnhancer
 
-专为 macOS 上的 OpenAI Codex (ChatGPT 桌面端) 打造的高保真体验加固套件。
-针对 **频繁自动升级** 进行了架构级解耦设计，代码与配置 100% 独立持久化于本目录（`/Users/coinupup/Documents/CodexEnhancer`）。
+在 Codex 桌面客户端的对话里查看速度、Token、配额和上下文，点开指标即可查看详情。
 
----
+## 安装与启动
 
-## 🚀 核心功能一览
+1. 安装 Codex 桌面客户端。[下载 Codex](https://openai.com/codex/)
+2. 下载本项目的 ZIP，完整解压到固定文件夹。阅读器和图表资源已随仓库提供。[下载最新版](https://github.com/coinuppup/CodexEnhancer/archive/refs/heads/master.zip)
+3. 按系统启动，然后打开一个对话。已有用量记录时，输入框旁会显示指标。
 
-### 1. 拖拽文件即引用本地绝对路径 (Core Feature)
-- **精准拦截**：彻底接管 Codex 默认的“当作云端附件上传”逻辑，将 Finder 中的文件拖拽到输入框时光标处直接插入其本地物理绝对路径（如 `"/Users/coinupup/Documents/data.xlsx"`）。
-- **空格自动转义**：包含空格的路径自动添加双引号，方便 Agent 命令行与脚本直接调用。
-- **状态完美同步**：绕过 React 状态劫持，确保输入内容与受控状态完全一致。
+| 系统 | 启动方式 |
+| --- | --- |
+| macOS | 双击 `launch.command` 或 `CodexEnhancer (Debug).app`。日常使用可将启动器替身放在桌面。若提示“退出并重新连接”，先等当前任务结束再确认。启动器可以使用 Codex 自带的 Node.js；若提示缺少运行时，请安装 Node.js 22.13 或更高版本。 |
+| Windows | 安装 Node.js 22.13 或更高版本，正常退出已有 Codex 进程，再双击 `launch.cmd`。自定义安装位置可通过 `CE_CODEX_EXE` 指定。 |
 
-### 2. 学术级 PDF 深度阅读引擎 (3300+ 行全功能移植)
-- **单页视口独立高宽比计算**：彻底修复封面特种尺寸导致正文页高亮整体下移与横向漂移的缺陷，实现 **0 像素偏移贴合**。
-- **多栏防串选与物理锚点吸附**：注入 `.endOfContent` 遮罩与 `document.caretRangeFromPoint` 物理点击锚点，消除段落划选到空白时跨栏全选雪崩。
-- **视口居中等比平滑缩放**：以当前阅读行中点作为焦点等比缩放，彻底杜绝跳页与横向晃动。
-- **文献链接跳转与“↩ 返回正文”胶囊**：解析 PDF 标注层，点击引用的 `[1]` 或 `Fig. 2` 平滑定位文末参考文献，右下角自动浮现返回胶囊，支持快捷键一键无缝回跳。
+## 功能展示
 
-### 3. Office 三件套与数据表格本地离线速览
-- **Excel (`.xlsx`, `.xls`)**：现代清爽浅色表格界面，支持多 Sheet 标签切换、单元格公式与范围查看、冻结表头与高亮查找。
-- **Word (`.docx`)**：高保真排版呈现，纸张立体阴影，原地快速阅览。
-- **PPT (`.pptx`)**：逐页幻灯片自适应画布绘制与方向键翻页。
-- **CSV / TSV**：纯文本堆叠直接渲染为带行列标号（A, B, C... / 1, 2, 3...）的交互式网格。
+**输入框状态栏**按顺序显示回合速度、Token 与缓存命中率、剩余配额、上下文占比与轮次。悬停预览，单击固定，点箭头可收起为四个图标。
 
-### 4. 学术大图与交互增强
-- **聊天视口大图 380px 限制**：防止长截图撑爆聊天区域。
-- **Photoshop 级定点缩放漫游引擎**：光标定点 20%-1000% 无漂移缩放，`空格+左键拖拽` 或 `鼠标中键` 自由漫游。
-- **文件药丸/路径右键菜单**：复制绝对路径、复制相对路径、在访达中显示 (Reveal in Finder)。
-- **对话轮次导航器 (Turn Navigator)**：紧凑楼层导航，长对话平滑直达。
+![输入框中的四项状态指标](docs/images/composer.png)
 
----
+**回答末尾的统计行**保留该回合的模型、输入、输出、缓存命中率和平均速度，便于对照不同回答。
 
-## 🛠️ 安装与使用指令
+![回答末尾的回合统计行](docs/images/reply.png)
 
-在终端中执行以下命令（纯 Python 标准库，零外部依赖）：
+| 速度 | Token 与缓存 |
+| --- | --- |
+| 查看最近回合、会话均速、峰值和首个 Token 耗时。回合速度包含工具执行和等待时间。 | 查看缓存读取、未命中输入和输出。点“查看用量统计”可按日期或模型查看用量。 |
+| <img src="docs/images/speed.png" width="323" alt="速度卡片"> | <img src="docs/images/tokens.png" width="323" alt="Token 与缓存卡片"> |
 
-### 1. 检查状态
-```bash
-python3 /Users/coinupup/Documents/CodexEnhancer/codex_patch.py --check
-```
+| 配额 | 上下文 |
+| --- | --- |
+| 按账户提供的窗口展示剩余额度、预计耗尽时间和重置时间。有重置卡时可查看可用张数和到期日。 | 查看窗口占用、轮次与步骤、构成估算和趋势。卡片底部提供仪表盘、全局语言和显示设置。 |
+| <img src="docs/images/quota.png" width="323" alt="配额与重置卡"> | <img src="docs/images/context.png" width="323" alt="上下文窗口与趋势"> |
 
-### 2. 一键安装 / 升级后自愈恢复
-```bash
-python3 /Users/coinupup/Documents/CodexEnhancer/codex_patch.py --install
-```
-> [!TIP]
-> 当 Codex 自动升级覆盖了客户端文件时，仅需重新运行一次上述 `--install` 命令，**0.5 秒** 即可重新接入并完成 macOS 重签名！
+**对话侧栏**提供会话详情、全局洞察、日周活动和模型用量视图。**增强阅读**可从本地 PDF 引用跳到对应页，也支持表格和常见 Office 文档。
 
-### 3. 一键还原官方原版
-```bash
-python3 /Users/coinupup/Documents/CodexEnhancer/codex_patch.py --restore
-```
-随时恢复 100% 纯净出厂状态。
+以上为 macOS 实机截图，部分账户数值和日期已遮盖。Windows 启动路径已通过自动化测试，桌面展示待实机验证。卡片、配额预测和图表参考 [AGY Context Dashboard](https://github.com/wycocoyu/agy-context-dashboard)。[组件许可](assets/agy/LICENSE)

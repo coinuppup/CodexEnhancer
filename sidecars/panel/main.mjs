@@ -1,0 +1,13 @@
+import {homedir} from 'node:os';
+import {join,delimiter} from 'node:path';
+import {Store} from './store.mjs';
+import {createServer} from './server.mjs';
+import {startRuntime} from '../../compat/runtime-ui.mjs';
+const home=process.env.CODEX_HOME||join(homedir(),'.codex');
+const store=new Store(home),port=Number(process.env.CE_PORT||18923);
+const server=createServer(store);server.on('error',e=>{console.error(e.message);process.exitCode=1;});
+await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+console.log(`Codex Enhancer: http://127.0.0.1:${port}`);
+void store.scan();const timer=setInterval(()=>void store.scan(),2500);
+const stop=process.env.CE_NO_CDP==='1'?async()=>{}:await startRuntime(store,{port:Number(process.env.CE_CDP_PORT||9229),roots:(process.env.CE_FILE_ROOTS||'').split(delimiter).filter(Boolean),grantDocument:server.grantDocument});
+let stopping=false;async function close(){if(stopping)return;stopping=true;clearInterval(timer);await stop();server.close();server.closeAllConnections();}process.on('SIGINT',close);process.on('SIGTERM',close);

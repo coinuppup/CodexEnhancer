@@ -1,0 +1,135 @@
+import {pdfFixture} from './pdf-fixture.mjs';
+import {execFileSync} from 'node:child_process';
+import test from 'node:test';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {mkdtemp,rm,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import http from 'node:http';import {Connection,startRuntime} from '../compat/runtime-ui.mjs';import {createServer} from '../sidecars/panel/server.mjs';import {initial,publicSession} from '../sidecars/panel/parser.mjs';
+const chrome=process.env.CE_BROWSER;
+test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{skip:!chrome,timeout:90000},async()=>{
+ const profile=await mkdtemp(join(tmpdir(),'ce-browser-'));const id='01234567-1234-1234-1234-123456789012';const s={...publicSession(initial(id)),title:'Fixture session',composition:[]};s.window=258400;s.last.input_tokens=59400;s.turns=12;s.steps=2241;s.compactions=5;s.hitRate=97.8;s.model='gpt-6.1-sol';s.requests=880;s.composition=[{name:'User',percent:59.9,tokens:35580},{name:'Tool results',percent:15.8,tokens:9385},{name:'Tool schemas',percent:10.4,tokens:6178},{name:'Rules',percent:5.7,tokens:3386},{name:'Thinking',percent:4.2,tokens:2495},{name:'Answer',percent:4,tokens:2376}];s.trend=[{input:40000,delta:40000},{input:50000,delta:10000},{input:60000,delta:10000},{input:20000,delta:-40000},{input:25000,delta:5000}];s.completedTurns=[{id:'turn-1',answerIds:['answer-1'],usage:{input_tokens:100,output_tokens:20,total_tokens:120},requests:1,steps:3,compactions:0,seconds:10,speed:2,hitRate:50,model:'fixture',contextInput:100,contextWindow:1000}];s.quota={fiveHour:{used:25,reset:Math.floor(Date.now()/1000)+3600}};const store={snapshot:()=>({sessions:[{...s,id:'guardian',title:'Guardian review',model:'codex-auto-review'},s],days:{},models:{},usage:{scope:'local',today:'2026-12-02',firstDate:'2026-12-02',timeZone:'Asia/Shanghai',days:[{date:'2026-12-02',models:{fixture:{total:100,uncached:40,cacheRead:40,cacheWrite:0,output:20,requests:1}}}],models:['fixture'],requests:1,totalTokens:100,monthTokens:100,weekTokens:100,todayTokens:100},updated:'fixture'}),detail:x=>x===id?s:null};const server=createServer(store);await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
+ const fixture=http.createServer((req,res)=>res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(`<html><body style="margin:0;background:#f8f8f8;color:#202124;font:14px system-ui"><div id="app">Native host content</div><article data-turn-id="turn-1"><div data-message-id="answer-1">Answer</div></article><form style="position:fixed;bottom:20px;left:80px;right:80px;border:1px solid #ddd;border-radius:20px;padding:16px;background:#fafafa"><textarea aria-label="Composer" style="display:block;width:100%;height:65px;border:0;background:transparent"></textarea><div role="toolbar" style="display:flex;align-items:center"><span>＋　Codex　⌄</span></div></form></body></html>`));await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
+ const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;
+ try{
+ let pages;for(let i=0;i<60;i++){try{pages=await(await fetch('http://127.0.0.1:19331/json/list')).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}assert.ok(pages?.length);
+ ws=new WebSocket(pages[0].webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));const errors=[];c=new Connection(ws,e=>{if(e.method==='Runtime.exceptionThrown')errors.push(e.params.exceptionDetails.exception?.description||e.params.exceptionDetails.text);});await c.call('Runtime.enable');await c.call('Page.enable');
+ const evaluate=async expression=>(await c.call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result?.value;
+ await c.call('Page.navigate',{url:`http://127.0.0.1:${port}`});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate("document.querySelectorAll('.card').length"),4);
+ assert.equal(await evaluate('document.querySelector("select[aria-label=Session]").value'),id);
+ assert.ok(await evaluate('document.querySelector(".connection-state").textContent.includes("尚未连接")'));
+ assert.equal(await evaluate('!!document.querySelector("[data-action=reader]")'),false);
+ const encoded=pdfFixture().toString('base64');await evaluate(`(()=>{const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob(${JSON.stringify(encoded)}),x=>x.charCodeAt(0))],'dropped.pdf',{type:'application/pdf'}));window.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));})()`);
+ await until('document.querySelector(".reader-dialog iframe")?.contentWindow.__ceReaderState?.().textReady');
+ assert.equal(await evaluate('document.querySelector(".reader-dialog iframe").contentWindow.__ceReaderState().pages'),2);
+ if(process.env.CE_INLINE_READER_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_INLINE_READER_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}
+ await evaluate('document.querySelector(".reader-dialog-bar button").click()');
+
+ for(const view of ['Insights','Daily/Weekly','By model','Session']){await evaluate(`document.querySelector('[data-action="view:${view}"]').click()`);if(['Daily/Weekly','By model'].includes(view)){
+   const shell='document.querySelector("#usage-embed > div").shadowRoot';
+   assert.ok(await evaluate(shell+'.getElementById("title").textContent'));
+   if(view==='By model')assert.match(await evaluate(shell+'.getElementById("table-body").textContent'),/fixture.*50\.0%/i);
+ }else assert.ok(await evaluate('document.querySelectorAll(".card").length'));}
+ await c.call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+ await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
+ const shot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(join(profile,'dashboard.png'),Buffer.from(shot.data,'base64'));if(process.env.CE_SCREENSHOT)await writeFile(process.env.CE_SCREENSHOT,Buffer.from(shot.data,'base64'));
+ await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
+ await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
+ const drawer='document.querySelector("#codex-enhancer-dashboard")?.shadowRoot';
+ await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));
+ assert.equal(await evaluate(drawer+'.querySelectorAll("iframe").length'),0);
+ await evaluate(drawer+'.querySelector(\'[data-action="view:By model"]\').click()');
+ await until(drawer+'?.querySelector("#usage-embed > div")?.shadowRoot?.getElementById("table-body")?.textContent.includes("50.0%")');
+ await evaluate(drawer+'.querySelector("[data-action=close]").click()');
+ const pop='document.getElementById("codex-enhancer-overlay").shadowRoot';
+ const toolbar='document.getElementById("codex-enhancer").shadowRoot';
+ const density=toolbar+'.querySelector(".strip").dataset.density';
+ const toggle=toolbar+'.querySelector("[data-toggle]")';
+ const seen=toolbar+'.querySelectorAll("[data-card]")';
+ assert.equal(await evaluate(density),'full');
+ await evaluate(toggle+'.click()');assert.equal(await evaluate(density),'icons');
+ assert.equal(await evaluate('Array.from('+seen+').filter(b=>b.offsetWidth>0).length'),4);
+ assert.equal(await evaluate('Array.from('+seen+').filter(b=>b.querySelector(".chip-value").offsetWidth).length'),0);
+ await evaluate(toggle+'.click()');assert.equal(await evaluate(density),'full');
+ for(const card of ['context','speed','tokens','quota']){
+   await evaluate(toolbar+'.querySelector("[data-card='+card+']").click()');
+   assert.equal(await evaluate(pop+'.querySelectorAll("[data-action=settings]").length'),card==='context'?1:0);
+   assert.equal(await evaluate(pop+'.querySelectorAll("[data-action^=locale]").length'),card==='context'?3:0);
+   if(card==='context')await evaluate(pop+'.querySelector(\'[data-action="locale:en"]\').click()');
+ }
+ assert.match(await evaluate('document.querySelector(".ce-turn-summary").textContent'),/Input .*Output .*Cache /);
+ assert.equal(await evaluate('document.querySelector(".ce-turn-summary button,.ce-turn-summary details")'),null);
+ await evaluate(toolbar+'.querySelector("[data-card=context]").click();'+pop+'.querySelector(\'[data-action="locale:zh"]\').click();'+pop+'.querySelector("[data-action=dashboard]").click()');
+ await until(drawer+'?.querySelector(".panel-view-tab")?.textContent.includes("每日")');
+ await evaluate(drawer+'.querySelector("[data-action=close]").click()');
+ assert.equal(await evaluate('document.querySelectorAll(".ce-turn-summary").length'),1);assert.equal(await evaluate('!!document.querySelector("#codex-enhancer").shadowRoot.querySelector(".strip [data-reader]")'),false); assert.equal(await evaluate('document.getElementById("app").textContent'),'Native host content');
+ await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=quota]").click()');
+ await until(pop+'.textContent.includes("2 张可用")');
+ const countdown=await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent');await until(`document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent!==${JSON.stringify(countdown)}`);
+ await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=drawer]").click()');
+ await new Promise(r=>setTimeout(r,5100));assert.equal(await evaluate('!!document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("#drawer")'),true);
+ await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=drawer]").click()');
+ assert.equal(await evaluate('document.querySelector("#codex-enhancer").parentElement.getAttribute("role")'),'toolbar');
+ assert.equal(await evaluate('document.querySelector("#codex-enhancer-overlay").dataset.theme'),'light');
+ const bounds=await evaluate('(()=>{const r=document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("section").getBoundingClientRect();const a=document.querySelector("#codex-enhancer").getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,anchor:a.top,width:r.width}})()');
+ assert.ok(bounds.width<=412&&bounds.left>=0&&bounds.right<=1280&&bounds.bottom<=bounds.anchor);
+ if(process.env.CE_INLINE_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_INLINE_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}
+ await evaluate('document.body.style.background="#17191d";document.querySelector("form").style.background="#232529"');await until('document.querySelector("#codex-enhancer-overlay").dataset.theme==="dark"');
+ await c.call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:false});await new Promise(resolve=>setTimeout(resolve,150));assert.equal(await evaluate('(()=>{const r=document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("section").getBoundingClientRect();return r.left>=0&&r.right<=375&&r.top>=0&&r.bottom<=812})()'),true);
+ await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
+ await evaluate('document.body.style.background="#f8f8f8";document.querySelector("form").style.background="#fafafa"');await until('document.querySelector("#codex-enhancer-overlay").dataset.theme==="light"');
+ await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=bars]").click()');assert.ok(await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector(".composition-list")'));
+ await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=Delta]").click()');
+ await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=speed]").click()');assert.ok((await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.textContent')).includes('tok/s'));
+ await evaluate('document.body.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}))');assert.equal(await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("section").hidden'),true);
+ // A retained desktop chat has a static URL and several mounted editors.
+ await evaluate(`history.replaceState({},'', '/index.html');
+   const form=document.querySelector('form');
+   form.setAttribute('data-includes-composer','true');
+   form.querySelector('textarea').setAttribute('data-codex-composer','true');
+   const hidden=document.createElement('div');hidden.hidden=true;
+   hidden.innerHTML='<textarea data-codex-composer></textarea>';document.body.prepend(hidden);
+   const marker=document.createElement('div');marker.hidden=true;marker.dataset.aboveComposerConversationId=${JSON.stringify(id)};form.prepend(marker);
+   const footer=form.querySelector('[role="toolbar"]');footer.setAttribute('data-composer-footer-responsive','');
+   form.setAttribute('data-codex-composer-root','');footer.innerHTML='<div data-composer-trailing-controls style="width:100%"><div style="display:flex"><span style="display:block"><button data-composer-navigation-target="reasoning">Model</button></span></div></div>';`);
+ await until('document.querySelector("#codex-enhancer")?.nextElementSibling?.querySelector("[data-composer-navigation-target=reasoning]")');
+ const aligned=await evaluate(`(()=>{const r=document.querySelector('#codex-enhancer').getBoundingClientRect(),m=document.querySelector('[data-composer-navigation-target="reasoning"]').getBoundingClientRect();return {gap:m.left-r.right,onSameRow:r.top<m.bottom&&m.top<r.bottom};})()`);
+ assert.ok(aligned.onSameRow&&aligned.gap>=-1&&aligned.gap<=12);
+ assert.equal(await evaluate('__ceTransport.currentId()'),id);
+ await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
+ await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));
+ await evaluate('document.querySelector("[data-above-composer-conversation-id]").dataset.aboveComposerConversationId="01234567-1234-1234-1234-123456789013"');
+ await until('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").textContent.includes("—%")');
+ await until(drawer+'?.querySelector("#context")===null');
+ await evaluate('document.querySelector("[data-above-composer-conversation-id]").dataset.aboveComposerConversationId='+JSON.stringify(id));
+ await until(drawer+'?.querySelector("#context")');
+ await evaluate(drawer+'.querySelector("[data-action=close]").click()');
+ const pdfPath=join(profile,'fixture.pdf');await writeFile(pdfPath,pdfFixture());
+ const input=await c.call('Runtime.evaluate',{expression:'document.querySelector("input[type=file]")'});await c.call('DOM.setFileInputFiles',{files:[pdfPath],objectId:input.result.objectId});
+ await new Promise(r=>setTimeout(r,300));assert.equal(await evaluate('!!document.querySelector("#ce-document-reader iframe")'),true);
+ const readerUrl=await evaluate('document.querySelector("#ce-document-reader iframe").src');assert.ok(readerUrl.includes('/reader/#document='));
+ await c.call('Page.reload');await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);await stop();stop=null;assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),0);assert.equal(await evaluate('document.querySelectorAll(".ce-turn-summary").length'),0);
+ await c.call('Page.navigate',{url:readerUrl});
+ async function until(expression){for(let i=0;i<60;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,150));}throw new Error('Browser condition timeout: '+expression+' errors='+JSON.stringify(errors)+' status='+await evaluate('document.querySelector("#status")?.textContent||document.querySelector(".reader-dialog iframe")?.contentDocument?.getElementById("status")?.textContent'));}
+ await until('globalThis.__ceReaderState?.().textReady');assert.equal(await evaluate('__ceReaderState().pages'),2);
+ assert.ok((await evaluate('document.querySelector(".textLayer").textContent')).includes('needle'));
+ await evaluate('document.getElementById("query").value="needle";document.getElementById("find").click()');await until('document.getElementById("matches").textContent.includes("2")');
+ await evaluate('document.getElementById("outlineToggle").click();document.querySelector("#outline button").click()');await until('__ceReaderState().page===2');
+ const scale=await evaluate('__ceReaderState().scale');await evaluate('document.getElementById("zoomIn").click()');assert.ok(await evaluate('__ceReaderState().scale')>scale);
+ await evaluate('document.getElementById("page").value=1;document.getElementById("page").dispatchEvent(new Event("change"))');await until('__ceReaderState().page===1');
+ await until('!!document.querySelector(".annotationLayer a")');await evaluate('document.querySelector(".annotationLayer a").click()');await until('__ceReaderState().page===2');
+ if(process.env.CE_READER_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_READER_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}
+ const csvPath=join(profile,'table.csv');await writeFile(csvPath,'name,value\nCodex,42\n');
+ const fileInput=await c.call('Runtime.evaluate',{expression:'document.getElementById("file")'});await c.call('DOM.setFileInputFiles',{files:[csvPath],objectId:fileInput.result.objectId});await until('document.querySelector("#office table")?.textContent.includes("42")');
+ const docxPath=join(profile,'sample.docx');execFileSync('python3',['-c',`import zipfile,sys
+with zipfile.ZipFile(sys.argv[1],'w') as z:
+ z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+ z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+ z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Codex DOCX verification</w:t></w:r></w:p></w:body></w:document>')`,docxPath]);
+ await c.call('DOM.setFileInputFiles',{files:[docxPath],objectId:fileInput.result.objectId});await until('document.getElementById("office").textContent.includes("DOCX verification")');
+ const pptxPath=join(profile,'sample.pptx');execFileSync('python3',['-c',`import zipfile,sys
+with zipfile.ZipFile(sys.argv[1],'w') as z:
+ z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>')
+ z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>')
+ z.writestr('ppt/presentation.xml','<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>')
+ z.writestr('ppt/_rels/presentation.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>')
+ z.writestr('ppt/slides/slide1.xml','<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="5000000" cy="1000000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="2400"/><a:t>Codex PPTX verification</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>')`,pptxPath]);
+ await c.call('DOM.setFileInputFiles',{files:[pptxPath],objectId:fileInput.result.objectId});await until('document.getElementById("status").textContent.includes("PowerPoint")');assert.ok(await evaluate('document.querySelector("#office canvas").width>0'));
+ assert.deepEqual(errors,[]);
+ }finally{if(stop)await stop();ws?.close();c?.dispose();child.kill();await new Promise(r=>child.once('exit',r));server.closeAllConnections();await new Promise(r=>server.close(r));await new Promise(r=>fixture.close(r));await rm(profile,{recursive:true,force:true});}
+});

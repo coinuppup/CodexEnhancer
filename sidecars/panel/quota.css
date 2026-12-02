@@ -1,0 +1,11 @@
+.quota-details{font-variant-numeric:tabular-nums;line-height:1.45}
+.quota-details .quota-head,.quota-details .quota-top,.quota-details .quota-line,.quota-details .quota-expiry,.quota-details .quota-foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.quota-head{padding:3px 0 10px;border-bottom:1px solid var(--line)}.quota-head strong{display:inline-flex;align-items:center;gap:7px;font-size:14px}.quota-head i{width:6px;height:6px;background:var(--blue,#008adc);border-radius:50%}
+.quota-head span,.quota-details small,.quota-expiry,.quota-foot{font-size:11px;color:var(--muted)}.quota-head .quota-risk{color:#aa6520;background:#bd831b19;border-radius:10px;padding:1px 7px}
+.quota-window{margin:0;padding:10px 0;border-bottom:1px solid var(--line)}.quota-top span{margin-right:auto}.quota-top time{font-size:12px;color:var(--blue,#168ccf)}.quota-top strong{font-size:15px}
+.quota-details progress{display:block;appearance:none;width:100%;height:5px;border:0;margin:6px 0;border-radius:5px;overflow:hidden;background:var(--line)}.quota-details progress::-webkit-progress-bar{background:var(--line)}.quota-details progress::-webkit-progress-value{background:var(--blue,#098bda);border-radius:5px}
+.quota-details .quota-estimate{margin:4px 0 1px;font-size:12px}.quota-line{padding:8px 0}.quota-expiry{align-items:baseline;margin-bottom:4px}.quota-expiry span:last-child{text-align:right}.quota-foot{border-top:1px solid var(--line);margin-top:5px;padding-top:6px}.quota-foot button{font-size:16px;background:transparent;border:0;padding:2px 5px;color:var(--blue,#168ccf)}
+
+.quota-top>span{display:inline-flex;align-items:center;gap:6px}.quota-top svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+:host([data-theme=dark]:not([data-preferred-theme=light])) .quota-risk,:host([data-preferred-theme=dark]) .quota-risk{color:#edb776}
+@media(prefers-color-scheme:dark){.embedded-dashboard .quota-risk,.standalone-dashboard .quota-risk{color:#edb776}}
