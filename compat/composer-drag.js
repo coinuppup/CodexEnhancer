@@ -1,11 +1,23 @@
 // Sources are native Codex controls; external DataTransfer payloads are never
 // interpreted as local paths. The composer owns reference serialization.
+function isLocalFileComposer(editor,id){
+  const selected=document.querySelector('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-host-id]');
+  const host=editor.closest('[data-host-id]')?.dataset.hostId ||
+    (selected&&selected.dataset.appActionSidebarThreadId?.split(':').at(-1)===id&&selected.dataset.appActionSidebarThreadHostId);
+  return !host||host==='local';
+}
+
+function hasReferenceControl(path) {
+  return /[\u0000-\u001f\u007f-\u009f]/.test(path);
+}
+
 function installComposerDrag(composer, signal, paletteRows) {
   const tabSelector = '[data-tab-id^="file:"],[data-tab-id^="text-editor:"],[data-tab-id^="artifact:"]';
   const rowSelector = '[data-app-action-sidebar-thread-id]';
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const marked = 'ce-composer-drag-target';
   const options = {capture:true, signal};
+  const currentEditor=()=>composer.paletteOwner?.()||composer.editor();
   let preview, drag, highlighted, suppressClick, noticeTimer, notice;
 
   function propsAt(element, find) {
@@ -38,9 +50,10 @@ function installComposerDrag(composer, signal, paletteRows) {
   }
   function pathReference(path,matchType='file') {
     if(typeof path!=='string')return;
-    if(/^\/[a-z]:[\\/]/i.test(path))path=path.slice(1);
-    if(!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)||/[\u0000-\u001f]/.test(path))return;
-    const label=path.split(/[\\/]/).filter(Boolean).at(-1)||path;
+    if(/^Win/i.test(navigator.platform)&&/^\/[a-z]:[\\/]/i.test(path))path=path.slice(1);
+    if(!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)||hasReferenceControl(path))return;
+    const components=path.startsWith('/')?path.split('/'):path.split(/[\\/]/);
+    const label=components.filter(Boolean).at(-1)||path;
     return {kind:'path',path,fsPath:path,label,matchType};
   }
   function treeItem(event) {
@@ -73,6 +86,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     const paletteRow=event.composedPath().find(el=>paletteRows.has(el));
     if(paletteRow){
       const entry=paletteRows.get(paletteRow);
+      if(entry.editor!==currentEditor()||entry.thread!==composer.thread(entry.editor))return;
       const data=pathReference(entry.path,entry.matchType);
       if(data)return {node:paletteRow,data,palette:paletteRow.getRootNode().host};
     }
@@ -84,10 +98,12 @@ function installComposerDrag(composer, signal, paletteRows) {
           const url=new URL(path);
           if(url.hostname&&url.hostname!=='localhost')return;
           path=decodeURIComponent(url.pathname);
+          if(/^\/[a-z]:\//i.test(path))path=path.slice(1);
         }catch{return;}
       }
-      if(!path.startsWith('//')){
-        const data=pathReference(path,/[\\/]$/.test(path)?'directory':'file');
+      if(path&&!path.startsWith('//')){
+        const directory=path.startsWith('/')?path.endsWith('/'):/[\\/]$/.test(path);
+        const data=pathReference(path,directory?'directory':'file');
         if(data)return {node:link,data};
       }
     }
@@ -97,7 +113,7 @@ function installComposerDrag(composer, signal, paletteRows) {
        (tab.matches('[role=tab]')||tab.querySelector('[role=tab]'))){
       if(button&&tab.contains(button)&&button!==tab&&!button.matches('[role=tab]'))return;
       const data=fileDescriptor(tab.dataset.tabId);
-      if(data)return {node:tab,data};
+      if(data)return {node:tab,data,tab:true};
     }
     const row=target.closest(rowSelector);
     if(!row?.closest('[data-app-action-sidebar-scroll]')||
@@ -111,28 +127,24 @@ function installComposerDrag(composer, signal, paletteRows) {
     return {node:row,data:{kind:'thread',id,title}};
   }
   function targetAt(event) {
-    const editor=composer.editor(),root=rootOf(editor);
+    const editor=currentEditor(),root=rootOf(editor);
     const hit=document.elementFromPoint(event.clientX,event.clientY);
     if(!editor||!hit||editor.closest('[inert],[aria-disabled=true]')||
        editor.matches(':disabled,[readonly],[contenteditable=false]'))return;
     if(!root.contains(hit)){
       // The native tab sorter covers the window and captures the pointer on
       // <html>. During that gesture the composer can disappear from hit tests.
-      if(drag?.data.kind!=='path'||!drag.moved||document.querySelector('dialog[open],[aria-modal=true]'))return;
-      if(getComputedStyle(hit).cursor==='grabbing')drag.shellCover=true;
-      const captured=(event.type==='pointerup'&&event.target===document.documentElement)||drag.shellCover&&(getComputedStyle(hit).cursor==='grabbing'||
-        hit===document.documentElement||hit===document.body);
+      if(!drag?.tab||!drag.moved||event.target!==document.documentElement||
+         hit.closest('dialog,[role=dialog],[aria-modal=true]')||document.querySelector('dialog[open],[aria-modal=true]'))return;
+      const grabbing=getComputedStyle(hit).cursor==='grabbing';
+      if(grabbing)drag.shellCover=hit;
+      const captured=grabbing||event.type==='pointerup'&&highlighted===root&&drag.shellCover&&
+        (hit===drag.shellCover||hit===document.body||hit===document.documentElement);
       const r=root.getBoundingClientRect();
       if(!captured||event.clientX<r.left||event.clientX>=r.right||event.clientY<r.top||event.clientY>=r.bottom)return;
     }
     const id=composer.thread(editor);
-    return localEditor(editor,id)?{editor,root,id}:undefined;
-  }
-  function localEditor(editor,id){
-    const selected=document.querySelector('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-host-id]');
-    const host=editor.closest('[data-host-id]')?.dataset.hostId ||
-      (selected?.dataset.appActionSidebarThreadId?.replace(/^local:/,'')===id && selected.dataset.appActionSidebarThreadHostId);
-    return !host||host==='local';
+    return isLocalFileComposer(editor,id)?{editor,root,id}:undefined;
   }
   function highlight(root) {
     if(highlighted===root)return;
@@ -188,12 +200,13 @@ function installComposerDrag(composer, signal, paletteRows) {
     return remember(editor,ctl,true);
   }
   document.addEventListener('focusout',event=>{
-    const editor=composer.editor();
-    if(editor?.contains(event.target))remember(editor,controllerOf(editor),true);
+    const current=currentEditor();
+    const editor=current?.contains(event.target)?current:event.target.closest?.('[data-codex-composer],#prompt-textarea,.ProseMirror,form textarea,form [contenteditable=true]');
+    if(editor)remember(editor,controllerOf(editor),true);
   },options);
   function addReference(destination,data,caret){
     const {editor,id}=destination;
-    if(signal.aborted||editor!==composer.editor()||id!==composer.thread(editor))return;
+    if(signal.aborted||editor!==currentEditor()||id!==composer.thread(editor))return;
     if(data.kind==='thread'&&data.id===id)return;
     const ctl=controllerOf(editor),selection=ctl?.view?.state?.selection;
     if(!selection||ctl.view.editable===false)return report(editor);
@@ -213,6 +226,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     const current=drag,dest=targetAt(event);
     clear();
     if(!current||!dest||dest.editor!==current.editor||dest.id!==current.id)return;
+    if(current.palette&&(current.palette.hidden||!current.node.isConnected||paletteRows.get(current.node)?.path!==current.data.path))return;
     if(current.data.kind==='thread'){
       queueMicrotask(()=>addReference(dest,current.data,current.caret));
     }else addReference(dest,current.data,current.caret);
@@ -221,7 +235,7 @@ function installComposerDrag(composer, signal, paletteRows) {
   document.addEventListener('pointerdown',e=>{
     clear();suppressClick=null;
     if(!e.isTrusted||e.button!==0||e.isPrimary===false||e.pointerType==='touch')return;
-    const item=source(e),editor=composer.editor();
+    const item=source(e),editor=currentEditor();
     if(item&&editor){
       const caret=insertionPoint(editor,controllerOf(editor));
       drag={...item,editor,id:composer.thread(editor),caret,pointer:e.pointerId,x:e.clientX,y:e.clientY};
@@ -279,13 +293,12 @@ function installComposerDrag(composer, signal, paletteRows) {
     .ce-drag-file-name{position:fixed;z-index:2147483646;pointer-events:none;user-select:none;box-sizing:border-box;display:flex;align-items:center;gap:8px;max-width:min(340px,88vw);padding:6px 10px;border:1px solid #c7c9cc;border-radius:7px;background:#f8f9fa;color:#202124;box-shadow:0 4px 14px #0002;font:13px/18px system-ui}
     .ce-drag-file-name[data-theme=dark]{background:#303235;color:#f2f2f2;border-color:#595b60}
     .ce-drag-file-name span:first-child{color:#468cca}.ce-drag-file-name span:last-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-    [data-file-reference][data-prompt-link-href]{user-select:none}
   `;
   document.head.append(style);
   signal.addEventListener('abort',()=>{clear();clearTimeout(noticeTimer);notice?.remove();style.remove();},{once:true});
   return path=>{
-    const editor=composer.editor(),data=pathReference(path);
+    const editor=currentEditor(),data=pathReference(path);
     const id=editor&&composer.thread(editor);
-    if(editor&&data&&localEditor(editor,id))addReference({editor,id},data,insertionPoint(editor,controllerOf(editor)));
+    if(editor&&data&&isLocalFileComposer(editor,id))addReference({editor,id},data,insertionPoint(editor,controllerOf(editor)));
   };
 }

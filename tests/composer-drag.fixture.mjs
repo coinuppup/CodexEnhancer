@@ -120,6 +120,17 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await drag(file);
     assert.equal(await evaluate('fixtureDragNodes.at(-1).attrs.fsPath'),'/work/covered.md');
 
+    // HTML pointer capture alone cannot turn a non-modal overlay into a drop target.
+    await inPage(()=>{
+      document.querySelector('#drag-controls [role=tab]').addEventListener('pointerdown',e=>{
+        document.documentElement.setPointerCapture(e.pointerId);
+        const cover=document.createElement('div');
+        cover.style.cssText='position:fixed;inset:0;z-index:99999';document.body.append(cover);
+        window.addEventListener('pointerup',()=>setTimeout(()=>cover.remove(),0),{once:true});
+      },{once:true});
+    });
+    await drag(file);
+    assert.equal(await count(),6,'release on overlay must leave the draft unchanged');
     await setSource('file:local:/work/wrong-chat.md',otherId);
     await drag(file,{beforeRelease:() => inPage(id => {
       document.querySelector('form').dataset.threadId=id;
@@ -148,13 +159,23 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
       chip.dataset.promptLinkHref='/tmp/本地.command';chip.id='message-file';chip.textContent='本地.command';
       document.querySelector('#drag-controls').append(chip);
     });
+    await inPage(()=>{
+      const chip=document.querySelector('#message-file');
+      document.body.append(chip);chip.style.cssText='position:fixed;top:65px;left:60px';chip.textContent='reference';
+    });
+    const chipCenter=await center('#message-file');
+    for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]]){
+      await c.call('Input.dispatchMouseEvent',{type,...chipCenter,button:'left',buttons,clickCount:2});
+    }
+    assert.equal(await evaluate('getSelection().toString()'),'reference');
+    await evaluate('getSelection().removeAllRanges()');
     await drag('#message-file',{beforeRelease:async()=>assert.match(await evaluate("document.querySelector('.ce-drag-file-name').textContent"),/本地.command$/)});
     assert.equal(await evaluate('fixtureDragNodes.at(-1).attrs.fsPath'),'/tmp/本地.command');
     assert.equal(await evaluate("document.querySelector('.ce-drag-file-name')===null"),true);
     const panel="document.querySelector('#ce-project-files').shadowRoot";
     async function waitFor(expression){for(let i=0;i<60;i++){if(await evaluate(expression))return;await delay(50);}assert.fail(expression);}
     await evaluate("document.querySelector('[data-ce-project-files]').click()");
-    await waitFor(panel+".querySelectorAll('option').length===2");
+    await waitFor("Array.from("+panel+".querySelectorAll('option')).some(o=>o.value==="+JSON.stringify(otherProject)+")");
     await inPage(path=>{const s=document.querySelector('#ce-project-files').shadowRoot.querySelector('select');s.value=path;s.dispatchEvent(new Event('change'));},otherProject);
     await waitFor(panel+".querySelector('[data-dir]')");
     await drag('panel:[data-dir]');
@@ -172,6 +193,10 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     assert.ok((await evaluate('fixtureDragNodes.at(-1).attrs.fsPath')).endsWith('跨项目.md'));
     assert.equal(await evaluate('fixtureDragNodes.length'),16);
     await evaluate(panel+".querySelector('.close').click()");
+    const posixName='a\\b\\';
+    await inPage(name=>{document.querySelector('#message-file').dataset.promptLinkHref='/work/'+name;},posixName);
+    await drag('#message-file');
+    assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:'/work/'+posixName,fsPath:'/work/'+posixName,label:posixName,matchType:'file'});
     assert.equal(await evaluate("document.querySelector('textarea').value"),'keep this draft');
     assert.equal(await inPage(() => {
       const transfer = new DataTransfer();
@@ -183,6 +208,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await inPage(() => {
       const editor = document.querySelector('textarea');
       editor.value='';delete editor.__reactFiber$fixture;
+      document.querySelector('#message-file')?.remove();
       document.querySelector('#drag-controls').remove();delete window.fixtureDragNodes;
     });
   }

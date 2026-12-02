@@ -83,13 +83,13 @@ export class Store {
     for(const file of this.files.values()) {
       const state=file.state, meta=metadata.get(state.id), previous=sessions.get(state.id);
       if(previous&&previous.requests>state.requests)continue;
-      sessions.set(state.id,{...publicSession(state),title:meta?.title||state.title,
+      sessions.set(state.id,{...publicSession(state),cwd:state.cwd||meta?.cwd,title:meta?.title||state.title,
         model:state.model==='unknown'?(meta?.model||state.model):state.model, archived:!!meta?.archived, dataSource:'jsonl'});
     }
     // Do not duplicate a rollout's totals across forked threads sharing its path.
     for(const row of this.db.threads)if(!sessions.has(row.id)) {
       const state=publicSession(initial(row.id));
-      sessions.set(row.id,{...state,title:row.title||row.id,model:row.model||'unknown',archived:!!row.archived,
+      sessions.set(row.id,{...state,cwd:row.cwd,title:row.title||row.id,model:row.model||'unknown',archived:!!row.archived,
         updated:new Date((Number(row.updated_at)||0)*1000).toISOString(),dataSource:'metadata-only',databaseTokens:row.tokens_used??null});
     }
     return [...sessions.values()].sort((a,b)=>String(b.updated).localeCompare(String(a.updated)));

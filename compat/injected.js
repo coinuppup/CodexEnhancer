@@ -1,7 +1,8 @@
 (()=>{
  globalThis.__ceCleanup?.();
  const pending=new Map(),abort=new AbortController();let seq=0,activeCard=null;
- const call=(method,args={})=>new Promise((resolve,reject)=>{const id=String(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},method==='chooseProjectFolder'?600000:10000);pending.set(id,{resolve,reject,timer});globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));});
+ const callPrefix=crypto.getRandomValues(new Uint32Array(2)).join('-')+'-';
+ const call=(method,args={})=>new Promise((resolve,reject)=>{const id=callPrefix+(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},method==='chooseProjectFolder'?600000:10000);pending.set(id,{resolve,reject,timer});globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));});
  globalThis.__ceResolve=(id,data,error)=>{const p=pending.get(id);if(!p)return;clearTimeout(p.timer);pending.delete(id);error?p.reject(new Error(error)):p.resolve(data);};
  const host=document.createElement('div');host.id='codex-enhancer';const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');style.textContent=globalThis.__ceAssets.css;shadow.append(style);
  const strip=document.createElement('div');strip.className='strip';strip.textContent='Codex · …';shadow.append(strip);
@@ -9,7 +10,8 @@
  const overlay=document.createElement('div');overlay.id='codex-enhancer-overlay';overlay.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483001';const portal=overlay.attachShadow({mode:'open'});portal.append(style.cloneNode(true));
  const panel=document.createElement('section');panel.className='inline-popover';panel.hidden=true;panel.style.pointerEvents='auto';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Codex context dashboard');portal.append(panel);document.body.append(overlay);
  const options=globalThis.installCodexStripOptions(strip,overlay,abort.signal);
- const {editor,slot,thread}=globalThis.codexComposer;
+ const composer=globalThis.codexComposer,{slot,thread}=composer;
+ const editor=()=>composer.paletteOwner?.()||composer.editor();
  let lastEditor=null,lastThread;
  function theme(){let element=editor()||document.body,color=null;while(element){const c=getComputedStyle(element).backgroundColor;if(c&&!/rgba\([^)]*,\s*0\)$/.test(c)&&c!=='transparent'){color=c;break;}element=element.parentElement;}const rgb=color?.match(/[\d.]+/g)?.slice(0,3).map(Number),dark=rgb?(.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2])<128:matchMedia('(prefers-color-scheme:dark)').matches;for(const el of [host,overlay])el.dataset.theme=dark?'dark':'light';}
  function layout(){if(panel.hidden)return;const anchor=strip.querySelector(`[data-card="${activeCard||'context'}"]`)||strip,rect=anchor.getBoundingClientRect();panel.style.maxHeight=Math.max(160,Math.min(innerHeight-24,rect.top-16))+'px';const width=panel.offsetWidth;panel.style.left=Math.max(12,Math.min(innerWidth-width-12,rect.right-width))+'px';panel.style.bottom=Math.max(12,innerHeight-rect.top+8)+'px';if(rect.top<180){panel.style.bottom='auto';panel.style.top=Math.min(innerHeight-180,rect.bottom+8)+'px';panel.style.maxHeight=Math.max(160,innerHeight-rect.bottom-20)+'px';}else panel.style.top='auto';}
@@ -31,7 +33,7 @@
  }
  const close=()=>{pinned=false;panel.hidden=true;activeCard=null;for(const b of strip.querySelectorAll('[data-card]'))b.setAttribute('aria-expanded','false');};
  const compact=()=>{const el=editor();if(!el)throw new Error('输入框尚未找到');if((el.value??el.textContent).trim())throw new Error('请先保留或清空现有草稿，再插入 /compact');el.focus();if(el.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'/compact');el.dispatchEvent(new Event('input',{bubbles:true}));}else document.execCommand('insertText',false,'/compact');return '已填入 /compact，请发送以执行压缩';};
- globalThis.__ceTransport={call,compact,close,layout,options,currentId:thread};
+ globalThis.__ceTransport={call,compact,close,layout,options,currentId:(input=editor())=>thread(input)};
  const short=v=>v==null?'—':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':String(v);
  const indicators=new Map();strip.replaceChildren();
  const glyphs={

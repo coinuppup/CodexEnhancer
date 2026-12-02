@@ -1,0 +1,151 @@
+// Delay just the three filesystem RPCs. Keep the actual mounted palette, DOM,
+// composer resolution and event handlers, including the second visible editor.
+import assert from 'node:assert/strict';
+
+async function exercisePalette(){
+  const check=(condition,detail)=>{if(!condition)throw Error(detail);};
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const primary=document.querySelector('form textarea'),main=primary.closest('form');
+  let originalFocus=document.activeElement;
+  while(originalFocus?.shadowRoot?.activeElement)originalFocus=originalFocus.shadowRoot.activeElement;
+  const side=document.createElement('form');
+  const id='aaaabbbb-1111-4111-8111-111111111111';
+  side.dataset.threadId=id;
+  side.style.cssText='position:fixed;left:8px;right:8px;top:88px;bottom:8px;background:Canvas';
+  const editor=document.createElement('textarea');editor.dataset.codexComposer='';
+  side.append(editor);document.body.append(side);
+  const mainAttributes=['data-composer-placement','data-app-shell-focus-area'];
+  const previous=mainAttributes.map(name=>main.getAttribute(name));
+  const primaryMarker=primary.getAttribute('data-codex-composer');
+  main.dataset.composerPlacement='thread';main.dataset.appShellFocusArea='main';primary.dataset.codexComposer='';
+  const inserted=[];
+  editor.__reactFiber$fixture={memoizedProps:{composerController:{
+    view:{state:{doc:{},selection:{head:2,to:2}},focus:()=>editor.focus(),hasFocus:()=>document.activeElement===editor},
+    insertAtMention:data=>inserted.push(data)
+  }}};
+  const host=document.querySelector('#ce-project-files'),q=s=>host.shadowRoot.querySelector(s);
+  const launch=document.querySelector('[data-ce-project-files]');
+  const mount=()=>globalThis.__ceFilePaletteMount(codexComposer.editor());
+  const input=value=>{q('input').value=value;q('input').dispatchEvent(new Event('input'));};
+  const pending={fileProjects:[],projectFolder:[],chooseProjectFolder:[]};
+  const transport=globalThis.__ceTransport,original=transport.call;
+  transport.call=(key,args)=>Object.hasOwn(pending,key)?
+    new Promise((resolve,reject)=>pending[key].push({args,resolve,reject})):original(key,args);
+  async function take(key){
+    for(let i=0;i<100&&!pending[key].length;i++)await new Promise(r=>setTimeout(r,5));
+    check(pending[key].length,'missing RPC '+key);return pending[key].shift();
+  }
+  const catalog=(current,stateError=null)=>({projects:[{root:'/a',name:'A'},{root:'/b',name:'B'}],current,stateError});
+  const file=(name,root='/b')=>({name,type:'file',path:root+'/'+name});
+  const page=(rows=[],extra={})=>({folder:'/b',parent:null,rows,more:false,nextOffset:null,snapshotId:null,...extra});
+  const folder=()=>take('projectFolder');
+  try{
+    editor.focus();mount();launch.click();
+    const initial=await take('fileProjects');
+    input('needle');q('.choose').click();
+    const picker=await take('chooseProjectFolder');
+    initial.resolve(catalog('/a','Cannot load local projects'));
+    const loading=await folder();
+    check(loading.args.query==='needle'&&loading.args.root==='/a','initial filter was lost');
+    check(loading.args.offset===0&&loading.args.snapshotId===null,'first page did not request a snapshot');
+    check(!q('.warning').hidden&&q('.warning').textContent,'source warning missing');
+
+    picker.resolve('/b');
+    (await take('fileProjects')).resolve(catalog(null,'Cannot load local projects'));
+    const selected=await folder();
+    check(selected.args.root==='/b'&&selected.args.query==='','folder picker lost to initial listing');
+    selected.resolve(page([file('first')],{more:true,nextOffset:100,snapshotId:'one'}));
+    loading.resolve(page([file('stale','/a')]));await tick();mount();
+    check(!host.hidden&&launch.parentNode===side&&q('[data-file]').title==='/b/first','stale reply or mount changed owner');
+    q('.more').click();
+    const second=await folder();
+    check(second.args.offset===100&&second.args.snapshotId==='one','continuation ignored server cursor');
+    second.resolve(page([file('second')],{more:true,nextOffset:200,snapshotId:'one'}));await tick();
+    check(q('.items').querySelectorAll('[data-file]').length===2,'second page replaced first');
+    q('.more').click();
+    const expired=await folder();
+    check(expired.args.offset===200&&expired.args.snapshotId==='one','second continuation mismatch');
+    expired.reject(Error('Listing snapshot expired'));
+    const fresh=await folder();check(fresh.args.offset===0&&fresh.args.snapshotId===null,'expired snapshot reused');
+    const special='contains\\backslash\\';
+    fresh.resolve(page([file(special),file('bad\tname'),file('delete\x7fname'),{name:'docs',path:'/b/docs',type:'folder'}]));
+    await tick();
+    check(!q('.more')&&q('.items').querySelectorAll('[data-file]').length===1,'stale or unsafe file rows');
+    const blocked=[...q('.items').querySelectorAll('.entry:disabled')];
+    check(blocked.length===2&&blocked.every(row=>!row.hasAttribute('data-reference')&&row.querySelector('small')?.textContent),'control character rows missing explanation');
+    q('[data-file]').click();
+    check(inserted.length===1&&inserted[0].label===special&&inserted[0].path==='/b/'+special,'secondary composer or POSIX name lost');
+
+    const controlBounds=q('.close').getBoundingClientRect(),panelBounds=host.getBoundingClientRect();
+    check(panelBounds.top>=0&&panelBounds.bottom<=innerHeight&&controlBounds.top>=0,'short viewport clips palette controls');
+    q('[data-dir]').click();
+    (await folder()).resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
+    q('.close').click();launch.click();
+    (await take('fileProjects')).resolve(catalog(null));
+    const reopened=await folder();
+    check(reopened.args.root==='/b'&&reopened.args.parts.join('/')==='docs','explicit folder lost on reopen');
+    reopened.resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
+    side.dataset.threadId='aaaabbbb-1111-4111-8111-222222222222';editor.focus();mount();launch.click();
+    check(!q('nav span').hasAttribute('data-reference')&&q('.up').disabled&&!q('select').options.length,'old thread exposed controls during loading');
+    (await take('fileProjects')).resolve(catalog(null));await tick();
+    check(q('select').value===''&&!pending.projectFolder.length,'unknown cwd picked an arbitrary project');
+    q('select').value='/a';q('select').dispatchEvent(new Event('change'));
+    (await folder()).resolve(page([],{folder:'/a',filterRequired:true}));await tick();
+    const filterHint=q('.items').innerText;
+    check(/筛选|篩選|filter/i.test(filterHint)&&!/空目录|空目錄|empty folder/i.test(filterHint),'oversized directory presented as empty');
+    input('small');
+    const filtered=await folder();check(filtered.args.query==='small'&&filtered.args.snapshotId===null,'filter failed to restart listing');
+    filtered.resolve(page([file('small','/a')],{folder:'/a'}));await tick();
+    check(q('[data-file]').title==='/a/small','filter did not recover directory');
+    // Close with a listing pending. The next opening has its own responses.
+    input('late');const late=await folder();q('.close').click();launch.click();
+    (await take('fileProjects')).resolve(catalog(null));
+    const same=await folder();check(same.args.root==='/a','explicit dropdown selection lost');
+    same.resolve(page([file('latest','/a')],{folder:'/a'}));late.resolve(page([file('obsolete')]));await tick();
+    check(q('[data-file]').title==='/a/latest','closed session wrote new listing');
+    side.dataset.hostId='remote';mount();
+    check(host.hidden&&launch.disabled&&launch.title,'remote composer offers local insertion');
+  }finally{
+    transport.call=original;
+    if(!host.hidden)q('.close').click();side.remove();
+    mainAttributes.forEach((name,i)=>previous[i]===null?main.removeAttribute(name):main.setAttribute(name,previous[i]));
+    if(primaryMarker===null)primary.removeAttribute('data-codex-composer');else primary.setAttribute('data-codex-composer',primaryMarker);
+    mount();
+    originalFocus?.focus({preventScroll:true});
+  }
+}
+
+export async function verifyFilePalette(c,evaluate){
+  const viewport=await evaluate('({width:innerWidth,height:innerHeight,deviceScaleFactor:devicePixelRatio,mobile:false})');
+  const originalThread=await evaluate('__ceTransport.currentId()');
+  try{
+    await c.call('Emulation.setDeviceMetricsOverride',{width:320,height:330,deviceScaleFactor:1,mobile:false});
+    const result=await evaluate('('+exercisePalette.toString()+')().then(()=>true,e=>String(e.stack))');
+    assert.equal(result,true);
+  }finally{
+    await c.call('Emulation.setDeviceMetricsOverride',viewport);
+    // The temporary editor has no toolbar. The runtime reattaches the strip
+    // to the original composer's slot on a scheduled animation frame.
+    const restored=await evaluate('('+waitForOriginalComposer.toString()+')('+JSON.stringify(originalThread)+')');
+    assert.equal(restored,true,'original composer did not remount: '+JSON.stringify(restored));
+  }
+}
+
+async function waitForOriginalComposer(thread){
+  const limit=performance.now()+3000;
+  let state;
+  do{
+    const primary=document.querySelector('form textarea');
+    const line=codexComposer.slot(primary)?.line;
+    const strip=document.getElementById('codex-enhancer');
+    state={
+      primary:codexComposer.editor()===primary,
+      thread:globalThis.__ceTransport.currentId(),
+      paletteClosed:document.getElementById('ce-project-files')?.hidden,
+      stripMounted:!!line&&strip?.parentElement===line
+    };
+    if(state.primary&&state.thread===thread&&state.paletteClosed&&state.stripMounted)return true;
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+  }while(performance.now()<limit);
+  return state;
+}

@@ -1,3 +1,4 @@
+import manifest from '../../package.json' with {type:'json'};
 import {access} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {dirname,join} from 'node:path';
@@ -59,7 +60,7 @@ export async function readAccountQuota(){
         send({id:2,method:'account/rateLimits/read',params:{}});
       }else{try{finish(null,accountSnapshot(msg.result));}catch(error){finish(error);}}
     });
-    send({id:1,method:'initialize',params:{clientInfo:{name:'codex-enhancer',title:'CodexEnhancer',version:'1.6.0'},capabilities:{experimentalApi:true}}});
+    send({id:1,method:'initialize',params:{clientInfo:{name:'codex-enhancer',title:'CodexEnhancer',version:manifest.version},capabilities:{experimentalApi:true}}});
   });
 }
 export function quotaReader(read=readAccountQuota,now=Date.now){

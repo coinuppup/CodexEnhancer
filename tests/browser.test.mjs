@@ -1,5 +1,6 @@
 import {projectFiles} from '../compat/project-files.mjs';
 import {mkdir} from 'node:fs/promises';
+import {verifyFilePalette} from './file-palette.fixture.mjs';
 import {verifyComposerDrag} from './composer-drag.fixture.mjs';
 import {pdfFixture} from './pdf-fixture.mjs';
 import {execFileSync} from 'node:child_process';
@@ -12,7 +13,11 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  try{
  let pages;for(let i=0;i<60;i++){try{pages=await(await fetch('http://127.0.0.1:19331/json/list')).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}assert.ok(pages?.length);
  ws=new WebSocket(pages[0].webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));const errors=[];c=new Connection(ws,e=>{if(e.method==='Runtime.exceptionThrown')errors.push(e.params.exceptionDetails.exception?.description||e.params.exceptionDetails.text);});await c.call('Runtime.enable');await c.call('Page.enable');
- const evaluate=async expression=>(await c.call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result?.value;
+ const evaluate=async expression=>{
+   const {result,exceptionDetails}=await c.call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+   if(exceptionDetails)throw Error(exceptionDetails.exception?.description||exceptionDetails.text);
+   return result?.value;
+ };
  await c.call('Page.navigate',{url:`http://127.0.0.1:${port}`});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate("document.querySelectorAll('.card').length"),4);
  assert.equal(await evaluate('document.querySelector("select[aria-label=Session]").value'),id);
  assert.ok(await evaluate('document.querySelector(".connection-state").textContent.includes("尚未连接")'));
@@ -35,6 +40,7 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
  await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
  await verifyComposerDrag(c,evaluate,id,projectB);
+ await verifyFilePalette(c,evaluate);
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
  const drawer='document.querySelector("#codex-enhancer-dashboard")?.shadowRoot';
  await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));

@@ -1,3 +1,4 @@
+import manifest from '../../package.json' with {type:'json'};
 import http from 'node:http';
 import {readFile,realpath,stat} from 'node:fs/promises';
 import {extname,resolve,sep,basename} from 'node:path';
@@ -8,7 +9,7 @@ const officeNames=new Set(['xlsx.full.min.js','jszip.min.js','docx-preview.min.j
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.wasm':'application/wasm','.pdf':'application/pdf'};
 export async function authorizeFile(path,roots,granted=new Set()) {
   const actual=await realpath(path), allowed=await Promise.all(roots.map(root=>realpath(resolve(root)).catch(()=>null)));
-  if(!granted.has(actual)&&!allowed.some(root=>root&&(actual===root||actual.startsWith(root+sep))))throw new Error('File outside explicitly allowed roots');
+  if(!granted.has(actual)&&!allowed.some(root=>root&&(actual===root||actual.startsWith(root.endsWith(sep)?root:root+sep))))throw new Error('File outside explicitly allowed roots');
   if(!/\.(pdf|docx|pptx|xlsx|xls|csv|tsv|txt|md|png|jpe?g|webp)$/i.test(actual))throw new Error('File type not allowed');
   const info=await stat(actual);if(!info.isFile()||info.size>100*1024*1024)throw new Error('File exceeds 100 MiB limit');
   return actual;
@@ -23,7 +24,7 @@ export function createServer(store) {
       const viewerNavigation=['/','/reader/'].includes(url.pathname)&&req.headers['sec-fetch-mode']==='navigate';
       if(req.headers.host!==host||!viewerNavigation&&(req.headers.origin&&req.headers.origin!==`http://${host}`||req.headers['sec-fetch-site']==='cross-site'))return send(403,{error:'Local same-origin access only'});
       if(req.method!=='GET')return send(405,{error:'Read-only API'});
-      if(url.pathname==='/api/health')return send(200,{service:'codex-enhancer',version:2,release:'1.6.0',pid:process.pid,scanning:store.scanning,cdp:store.cdpStatus||'disabled'});
+      if(url.pathname==='/api/health')return send(200,{service:'codex-enhancer',version:2,release:manifest.version,pid:process.pid,scanning:store.scanning,cdp:store.cdpStatus||'disabled'});
       if(url.pathname==='/api/snapshot')return send(200,store.snapshot(url.searchParams.get('session')));
       if(url.pathname==='/api/session'){const s=store.detail(url.searchParams.get('id'));return send(s?200:404,s||{error:'Session not found'});}
       if(url.pathname.startsWith('/api/document/')) {

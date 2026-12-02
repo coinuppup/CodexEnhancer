@@ -1,8 +1,10 @@
+import manifest from '../package.json' with {type:'json'};
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, open} from 'node:fs/promises';
 import {localDirectory} from './preferences.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {retireOldHelper} from './sidecar-upgrade.mjs';
 import {validTarget} from './runtime-ui.mjs';
 import {windowsDesktop} from './windows.mjs';
 const bundleId='com.openai.codex';
@@ -22,13 +24,16 @@ export async function launch() {
   const port=Number(process.env.CE_PORT||18923), cdpPort=Number(process.env.CE_CDP_PORT||9229);
   let state=await health(port);
   if(state && state.service!=='codex-enhancer')throw new Error(`Port ${port} is occupied by a different service`);
+  const entry=fileURLToPath(new URL('../sidecars/panel/main.mjs',import.meta.url));
+  state=await retireOldHelper(state,manifest.version,entry,()=>health(port));
+  if(state&&(state.service!=='codex-enhancer'||state.release!==manifest.version))throw Error('辅助服务端口已被其他进程占用。');
   if(!state) {
     const dir=join(localDirectory,'logs');await mkdir(dir,{recursive:true});
     const log=await open(join(dir,'sidecar.log'),'a',0o600);
-    const child=spawn(process.execPath,['--max-old-space-size=256',fileURLToPath(new URL('../sidecars/panel/main.mjs',import.meta.url))],{detached:true,stdio:['ignore',log.fd,log.fd],env:process.env});
+    const child=spawn(process.execPath,['--max-old-space-size=256',entry],{detached:true,stdio:['ignore',log.fd,log.fd],env:process.env});
     child.on('error',error=>console.error(error.message));child.unref();await log.close();
-    for(let attempt=0;attempt<30;attempt++) {await new Promise(r=>setTimeout(r,200));state=await health(port);if(state?.service==='codex-enhancer')break;}
-    if(state?.service!=='codex-enhancer')throw new Error(`Sidecar startup failed; inspect ${dir}/sidecar.log`);
+    for(let attempt=0;attempt<30;attempt++) {await new Promise(r=>setTimeout(r,200));state=await health(port);if(state?.service==='codex-enhancer'&&state.release===manifest.version)break;}
+    if(state?.service!=='codex-enhancer'||state.release!==manifest.version)throw new Error(`Sidecar startup failed; inspect ${dir}/sidecar.log`);
   }
   if(process.platform==='darwin'&&process.argv.includes('--interactive')){
     const debugging=await desktopReady(cdpPort);
@@ -50,10 +55,16 @@ export async function launch() {
   }
   let reachable=false;
   for(let attempt=0;attempt<30;attempt++){
-    if(await desktopReady(cdpPort)){reachable=true;break;}
+    if(await desktopReady(cdpPort)){
+      reachable=true;
+      const helper=await health(port);
+      if(helper?.release===manifest.version&&helper.cdp==='connected'){
+        console.log('Codex 聊天内增强已连接。');return;
+      }
+    }
     await new Promise(resolve=>setTimeout(resolve,200));
   }
-  if(reachable)console.log('Codex 聊天内增强已启动，Sidecar 正在自动挂载输入框底栏。');
+  if(reachable){console.error('已打开 Codex，增强服务尚未挂载，请查看 .local/logs/sidecar.log。');process.exitCode=1;}
   else {
     const message='当前 App 未开放调试端口。请正常退出 Codex，再通过 '+(process.platform==='win32'?'launch.cmd':'CodexEnhancer (Debug).app')+' 重新打开。';
     console.error(message);
