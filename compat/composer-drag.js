@@ -34,12 +34,37 @@ function installComposerDrag(composer, signal) {
     if(/^(?:%2f|[a-z]%3a%(?:2f|5c)|%5c%5c)/i.test(path)){
       try{path=decodeURIComponent(path);}catch{return;}
     }
+    return absoluteFile(path);
+  }
+  function absoluteFile(path) {
+    if(typeof path!=='string')return;
     if(/^\/[a-z]:[\\/]/i.test(path))path=path.slice(1);
     if(!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)||/[\u0000-\u001f]/.test(path))return;
     const label=path.split(/[\\/]/).pop();
     if(label)return {kind:'file',path,fsPath:path,label,matchType:'file'};
   }
-  function source(target) {
+  function treeFile(event) {
+    // A document-level listener sees FILE-TREE-CONTAINER, even when the user
+    // grabs a filename. The composed path identifies the actual shadow row.
+    const path=event.composedPath();
+    const tree=path.find(el=>el.localName==='file-tree-container');
+    if(!tree?.closest('[data-app-shell-tab-panel-controller=right]'))return;
+    const row=path.find(el=>el.matches?.('[data-type=item][data-item-type=file][data-item-path]'));
+    if(!row||row.getRootNode().host!==tree)return;
+    if(path.slice(0,path.indexOf(row)).some(el=>el.matches?.('button,[role=button],input,[aria-haspopup],[data-item-action]')))return;
+
+    const hostId=propsAt(tree,p=>p.hostId);
+    if(hostId!=='local')return;
+    const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
+    // Section and folder labels are localized. Only the host's mapping can
+    // identify the file consistently in both Changed Files and All Files.
+    const data=absoluteFile(paths?.get?.(row.dataset.itemPath));
+    if(data)return {node:row,data};
+  }
+  function source(event) {
+    const item=treeFile(event);
+    if(item)return item;
+    const target=event.target;
     if(!target?.closest||target.closest('input,textarea,[contenteditable=true],button[aria-haspopup],[role=menu], [data-tab-close]'))return;
     const button=target.closest('button');
     const tab=target.closest(tabSelector);
@@ -130,7 +155,7 @@ function installComposerDrag(composer, signal) {
   document.addEventListener('pointerdown',e=>{
     clear();suppressClick=null;
     if(!e.isTrusted||e.button!==0||e.isPrimary===false||e.pointerType==='touch')return;
-    const item=source(e.target),editor=composer.editor();
+    const item=source(e),editor=composer.editor();
     if(item&&editor)drag={...item,editor,id:composer.thread(editor),pointer:e.pointerId,x:e.clientX,y:e.clientY};
   },options);
   document.addEventListener('pointermove',e=>{
@@ -144,10 +169,14 @@ function installComposerDrag(composer, signal) {
     if(drag.moved||moved(e))finish(e);else clear();
   },options);
   document.addEventListener('dragstart',e=>{
-    if(drag&&e.isTrusted&&source(e.target)?.node===drag.node)drag.html=true;
+    if(drag&&e.isTrusted&&source(e)?.node===drag.node)drag.html=true;
     else clear();
   },options);
-  const nativeFile=e=>[...(e.dataTransfer?.types||[])].some(t=>t==='Files'||t==='application/x-codex-workspace-file');
+  const nativeFile=e=>{
+    const types=Array.from(e.dataTransfer?.types||[]);
+    return types.includes('Files')||(types.includes('application/x-codex-workspace-file')&&
+      drag?.node?.getRootNode().host?.localName!=='file-tree-container');
+  };
   document.addEventListener('dragover',e=>{
     if(!drag?.html||nativeFile(e))return;
     const dest=targetAt(e);highlight(dest?.root);
@@ -161,7 +190,7 @@ function installComposerDrag(composer, signal) {
     e.preventDefault();e.stopImmediatePropagation();finish(e);
   },options);
   document.addEventListener('click',e=>{
-    if(suppressClick&&performance.now()<suppressClick.until&&suppressClick.node.contains(e.target)){
+    if(suppressClick&&performance.now()<suppressClick.until&&e.composedPath().includes(suppressClick.node)){
       e.preventDefault();e.stopImmediatePropagation();
     }
   },options);

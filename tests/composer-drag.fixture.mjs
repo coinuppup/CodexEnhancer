@@ -15,6 +15,25 @@ export async function verifyComposerDrag(c, evaluate, currentId) {
     controls.innerHTML = '<div data-app-shell-tab-controller="right"><div data-tab-id><button role="tab">File</button><button id="close-file">x</button></div></div>' +
       '<div data-app-action-sidebar-scroll><div data-app-action-sidebar-thread-id data-app-action-sidebar-thread-host-id="local"><button data-interactive-row-button>Conversation</button></div></div>';
     document.body.append(controls);
+    const pane=document.createElement('section');
+    pane.dataset.appShellTabPanelController='right';
+    const tree=document.createElement('file-tree-container');
+    pane.append(tree);controls.append(pane);
+    const root=tree.attachShadow({mode:'open'});
+    const targetPathByDisplayPath=new Map();
+    for(const [group,filename,absolute,type] of [
+      ['已更改的文件','same.md','/work/a/same.md','file'],
+      ['All Files','b/same.md','/work/b/same.md','file'],
+      ['All Files','folder','/work/folder','directory'],
+      ['All Files','unmapped.md',null,'file']
+    ]){
+      const row=document.createElement('button');
+      row.dataset.type='item';row.dataset.itemType=type;
+      row.dataset.itemPath=group+'/'+filename;row.textContent=filename;
+      root.append(row);
+      if(absolute)targetPathByDisplayPath.set(row.dataset.itemPath,absolute);
+    }
+    tree.__reactFiber$fixture={memoizedProps:{targetPathByDisplayPath},return:{memoizedProps:{hostId:'local'}}};
     const editor = document.querySelector('textarea');
     editor.value = 'keep this draft';
     const nodes = [];
@@ -39,7 +58,8 @@ export async function verifyComposerDrag(c, evaluate, currentId) {
     }, [tabId,threadId,host]);
   }
   async function center(selector) {
-    return inPage(sel => {const r = document.querySelector(sel).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};},selector);
+    return inPage(sel => {const el=sel.startsWith('shadow:')?document.querySelector('file-tree-container').shadowRoot.querySelector(sel.slice(7)):document.querySelector(sel);
+      const r = el.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};},selector);
   }
   async function mouse(type, position, buttons) {
     await c.call('Input.dispatchMouseEvent',{type,...position,button:'left',buttons});
@@ -104,6 +124,19 @@ export async function verifyComposerDrag(c, evaluate, currentId) {
     await drag(file);
     await drag(row);
     assert.equal(await count(),5);
+    const treeRow=n=>'shadow:button:nth-child('+n+')';
+    await drag(treeRow(1));
+    await drag(treeRow(2));
+    await drag(treeRow(1));
+    await drag(treeRow(3));
+    await drag(treeRow(4));
+    await inPage(() => {
+      const fiber=document.querySelector('file-tree-container').__reactFiber$fixture;
+      fiber.return.memoizedProps.hostId='remote';
+      fiber.memoizedProps.targetPathByDisplayPath.set('All Files/b/same.md','/remote/new.md');
+    });
+    await drag(treeRow(2));
+    assert.deepEqual(await evaluate('fixtureDragNodes.slice(5).map(n=>n.attrs.fsPath)'),['/work/a/same.md','/work/b/same.md']);
     assert.equal(await evaluate("document.querySelector('textarea').value"),'keep this draft');
     assert.equal(await inPage(() => {
       const transfer = new DataTransfer();

@@ -19,9 +19,8 @@
    if(anchor){
      const {line,before,footer}=anchor;
      if(host.parentNode!==line || (before&&host.nextSibling!==before))line.insertBefore(host,before);
-     host.style.cssText='display:flex;flex:0 0 auto;min-width:0;align-items:center;max-width:100%';
      options.observe(footer);theme();
-   }else host.remove();
+   }else {host.remove();options.detach();}
    if(input!==lastEditor||id!==lastThread){
      cancelHover();close();lastEditor=input;lastThread=id;
      globalThis.__ceTransport.refreshThread?.();
@@ -78,10 +77,10 @@
  let frame=0;
  const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;mount();});};
  const observer=new MutationObserver(records=>{
-   const anchors='[data-codex-composer],[data-composer-trailing-controls],[data-above-composer-conversation-id]';
+   const anchors='[data-codex-composer],[data-composer-navigation-target],[data-composer-trailing-controls],[data-above-composer-conversation-id]';
    if(records.some(r=>r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches(anchors)||n.querySelector(anchors)))))schedule();
  });
- observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-app-shell-active-page','data-above-composer-conversation-id','data-app-action-sidebar-thread-selected']});
+ observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-composer-rows','data-composer-layout','data-app-shell-active-page','data-above-composer-conversation-id','data-app-action-sidebar-thread-selected']});
  mount();const timer=setInterval(mount,1500);
  globalThis.__ceCleanup=()=>{clearInterval(timer);observer.disconnect();cancelAnimationFrame(frame);abort.abort();globalThis.__ceDocumentCleanup?.();globalThis.__ceTurnCleanup?.();cleanup?.();host.remove();overlay.remove();for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Unloaded'));}pending.clear();delete globalThis.__ceResolve;delete globalThis.__ceUpdateStrip;delete globalThis.__ceCleanup;};
 })();

@@ -33,41 +33,67 @@ globalThis.installCodexStripOptions = (strip, overlay, signal) => {
 
   }
   let footer=null;
+  const observed=new Set();
+  const host=strip.getRootNode().host;
+  // When the native toolbar needs the entire row, keep one dashboard button
+  // in normal document flow above it, away from both the editor and Send.
+  const fallback=document.createElement('button');
+  fallback.type='button';fallback.dataset.ceDashboardShortcut='';
+  fallback.style.cssText='display:flex;align-items:center;justify-content:center;align-self:flex-end;margin-inline-start:auto;width:24px;height:22px;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer';
+  const ring=document.createElement('span');
+  ring.setAttribute('aria-hidden','true');
+  ring.style.cssText='width:12px;height:12px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;box-sizing:border-box';
+  fallback.append(ring);
+  fallback.onclick=()=>globalThis.__ceTransport.openDashboard?.('Session');
+  function fits(){
+    const boundary=footer.getBoundingClientRect();
+    const composer=footer.closest('[data-codex-composer-root],form');
+    const outer=composer?.getBoundingClientRect()||boundary;
+    const left=Math.max(boundary.left,outer.left),right=Math.min(boundary.right,outer.right);
+    const box=strip.getBoundingClientRect();
+    if(box.left<left-1||box.right>right+1||strip.scrollWidth>strip.clientWidth+1)return false;
+    for(let line=host.parentElement;line;line=line.parentElement){
+      if(line.clientWidth&&line.scrollWidth>line.clientWidth+1)return false;
+      if(line===footer)break;
+    }
+    // Some desktop layouts position native actions in a separate grid cell.
+    // A width sum misses overlapping cells and clipped model/voice controls.
+    for(const control of footer.querySelectorAll('button,[data-composer-navigation-target]')){
+      const r=control.getBoundingClientRect();
+      if(!r.width||!r.height||r.bottom<=box.top||r.top>=box.bottom)continue;
+      if(r.right>right+1||r.left<left-1||(r.left<box.right-1&&r.right>box.left+1))return false;
+      if(control.clientWidth&&control.scrollWidth>control.clientWidth+1)return false;
+    }
+    return true;
+  }
   function fit(){
-    if(!footer)return;
-    const host=strip.getRootNode().host;
-    let room=footer.clientWidth;
-    // Measure native siblings along the path to the footer, excluding the
-    // editor above this row and the flexible column occupied by the strip.
-    for(let item=host;item&&item!==footer;item=item.parentElement){
-      const line=item.parentElement;
-      if(!line)return;
-      const style=getComputedStyle(line);
-      room-=parseFloat(style.paddingLeft)||0;
-      room-=parseFloat(style.paddingRight)||0;
-      const siblings=[...line.children].filter(el=>el!==item&&el.getClientRects().length);
-      for(const el of siblings){
-        if(line===footer&&footer.hasAttribute('data-composer-footer-responsive')&&
-           !el.matches('[data-composer-leading-controls],[data-composer-trailing-controls]'))continue;
-        const rect=el.getBoundingClientRect(),css=getComputedStyle(el);
-        room-=rect.width+(parseFloat(css.marginLeft)||0)+(parseFloat(css.marginRight)||0)+(parseFloat(style.columnGap)||0);
-      }
+    if(!footer||!host.isConnected)return;
+    host.removeAttribute('data-no-room');
+    apply();
+    for(const mode of collapsed?['icons','single']:['full','icons','single']){
+      strip.dataset.density=density=mode;
+      if(fits())break;
+      if(mode==='single')host.setAttribute('data-no-room','');
     }
-    density=collapsed?'icons':'full';apply();
-    for(const next of ['compact','icons']){
-      if(density==='icons'||strip.scrollWidth<=room)break;
-      strip.dataset.density=density=next;
-    }
-    compact.textContent=density==='icons'?'‹':'›';
-    compact.setAttribute('aria-expanded',String(density!=='icons'));
-    host.style.maxWidth=Math.max(26,Math.floor(room))+'px';
+    if(host.hasAttribute('data-no-room')){
+      fallback.title=tr('打开用量仪表盘','Open usage dashboard','開啟用量儀表板');
+      fallback.setAttribute('aria-label',fallback.title);
+      if(footer.previousElementSibling!==fallback)footer.before(fallback);
+    }else fallback.remove();
+    compact.textContent=density==='full'?'›':'‹';
+    compact.setAttribute('aria-expanded',String(density==='full'));
   }
   const size=new ResizeObserver(fit);
   function observe(frame){
-    if(frame!==footer){size.disconnect();footer=frame;size.observe(frame);}
+    footer=frame;
+    const targets=new Set([frame,frame.closest('[data-codex-composer-root],form'),
+      ...frame.querySelectorAll('button,[data-composer-navigation-target],[data-composer-leading-controls],[data-composer-trailing-controls]')].filter(Boolean));
+    for(const el of observed)if(!targets.has(el)){size.unobserve(el);observed.delete(el);}
+    for(const el of targets)if(!observed.has(el)){observed.add(el);size.observe(el);}
     fit();
   }
-  signal.addEventListener('abort',()=>size.disconnect(),{once:true});
+  function detach(){size.disconnect();observed.clear();fallback.remove();footer=null;}
+  signal.addEventListener('abort',detach,{once:true});
   function controls(container){
     const make=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
     const row=make('div','');row.className='preference-row';
@@ -89,5 +115,5 @@ globalThis.installCodexStripOptions = (strip, overlay, signal) => {
       up.onclick=()=>{const i=order.indexOf(key);if(i>0)[order[i-1],order[i]]=[order[i],order[i-1]];save();fit();container.replaceChildren();controls(container);};line.append(up);container.append(line);
     }
   }
-  return {fit,observe,controls};
+  return {fit,observe,controls,detach};
 };

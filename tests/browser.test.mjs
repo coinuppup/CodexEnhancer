@@ -48,6 +48,21 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  assert.equal(await evaluate('Array.from('+seen+').filter(b=>b.offsetWidth>0).length'),4);
  assert.equal(await evaluate('Array.from('+seen+').filter(b=>b.querySelector(".chip-value").offsetWidth).length'),0);
  await evaluate(toggle+'.click()');assert.equal(await evaluate(density),'full');
+ // Resizing a conversation pane does not resize the desktop window.
+ await evaluate("document.querySelector('form').style.width='270px'");
+ await until(density+"==='icons'");
+ assert.equal(await evaluate("document.querySelector('form').scrollWidth<=document.querySelector('form').clientWidth+1"),true);
+ await evaluate("document.querySelector('form').style.width='125px'");
+ await until(density+"==='single'");
+ assert.equal(await evaluate('Array.from('+seen+').filter(b=>b.offsetWidth>0).length'),1);
+ await evaluate("document.querySelector('form').style.width='50px'");
+ await until("!!document.querySelector('[data-ce-dashboard-shortcut]')");
+ assert.equal(await evaluate("document.querySelector('[data-ce-dashboard-shortcut]').nextElementSibling.getAttribute('role')"),'toolbar');
+ await evaluate("document.querySelector('[data-ce-dashboard-shortcut]').click()");
+ await until(drawer+'?.querySelector(".session-picker select")');
+ await evaluate(drawer+'.querySelector("[data-action=close]").click()');
+ await evaluate("document.querySelector('form').style.width=''");
+ await until(density+"==='full'");
  for(const card of ['context','speed','tokens','quota']){
    await evaluate(toolbar+'.querySelector("[data-card='+card+']").click()');
    assert.equal(await evaluate(pop+'.querySelectorAll("[data-action=settings]").length'),card==='context'?1:0);
