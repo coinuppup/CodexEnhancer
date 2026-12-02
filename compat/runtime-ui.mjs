@@ -29,7 +29,7 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
  const injected=await readFile(new URL('./injected.js',import.meta.url),'utf8');
  const stripOptions=await readFile(new URL('./strip-options.js',import.meta.url),'utf8');
  const links=await readFile(new URL('./pdf-links.js',import.meta.url),'utf8');
- const documents=await readFile(new URL('./document-bridge.js',import.meta.url),'utf8');
+ const documents=(await Promise.all(['./composer-drag.js','./document-bridge.js'].map(path=>readFile(new URL(path,import.meta.url),'utf8')))).join('\n');
  const turns=await readFile(new URL('./turn-cards.js',import.meta.url),'utf8');
  const dashboardFiles=['../assets/agy/usage.js','../sidecars/panel/usage-view.js','../sidecars/panel/cost-view.js','../sidecars/panel/app.js','./dashboard-drawer.js'];
  const dashboardSources=await Promise.all(dashboardFiles.map(file=>readFile(new URL(file,import.meta.url),'utf8')));

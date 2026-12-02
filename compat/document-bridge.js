@@ -31,15 +31,6 @@
   const closeDashboard=globalThis.installCodexDashboardDrawer(transport);
   picker.addEventListener('change',async()=>{try{const paths=await resolveFiles(picker.files);if(paths[0])openPage(await transport.call('openDocument',{path:paths[0]}),pendingPage);}catch(error){alert(error.message);}finally{picker.value='';pendingPage=1;}},{signal:abort.signal});
   picker.addEventListener('cancel',()=>{pendingPage=1;},{signal:abort.signal});
-  const composer=target=>target?.closest?.('[contenteditable="true"],textarea')||target?.closest?.('form')?.querySelector('[contenteditable="true"],textarea');
-  document.addEventListener('dragover',event=>{if(composer(event.target)&&event.dataTransfer?.types.includes('Files'))event.preventDefault();},{signal:abort.signal});
-  document.addEventListener('drop',async event=>{
-    const editor=composer(event.target),files=event.dataTransfer?.files;if(!editor||!files?.length)return;
-    event.preventDefault();event.stopImmediatePropagation();
-    try{const paths=await resolveFiles(files);if(paths.length!==files.length)throw new Error('Unable to resolve dropped file paths');const text=paths.map(path=>JSON.stringify(path)).join(' ')+' ';editor.focus();
-      if(editor.tagName==='TEXTAREA'){const start=editor.selectionStart,end=editor.selectionEnd,value=editor.value;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,value.slice(0,start)+text+value.slice(end));editor.selectionStart=editor.selectionEnd=start+text.length;editor.dispatchEvent(new Event('input',{bubbles:true}));}
-      else document.execCommand('insertText',false,text);
-    }catch(error){alert('文件路径未插入：'+error.message+'。');}
-  },{capture:true,signal:abort.signal});
+  installComposerDrag(globalThis.codexComposer,abort.signal);
   globalThis.__ceDocumentCleanup=()=>{abort.abort();closeDashboard();dialog?.remove();picker.remove();delete globalThis.__ceDroppedFiles;delete transport.openDashboard;delete globalThis.__ceDocumentCleanup;};
 })();
