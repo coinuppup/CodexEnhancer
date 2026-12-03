@@ -5,7 +5,7 @@ import {join, basename, resolve, sep} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {initial, consume, publicSession} from './parser.mjs';
+import {initial, consume, mergeTurnStats, publicSession} from './parser.mjs';
 import {staticBase, composition, inventoryTree} from './composition.mjs';
 const exec = promisify(execFile);
 export class Store {
@@ -80,10 +80,22 @@ export class Store {
   }
   sessions() {
     const metadata=new Map(this.db.threads.map(row=>[row.id,row])), sessions=new Map();
-    for(const file of this.files.values()) {
-      const state=file.state, meta=metadata.get(state.id), previous=sessions.get(state.id);
-      if(previous&&previous.requests>state.requests)continue;
-      sessions.set(state.id,{...publicSession(state),cwd:state.cwd||meta?.cwd,title:meta?.title||state.title,
+    const byThread = new Map();
+    for (const {state} of this.files.values()) {
+      const group = byThread.get(state.id);
+      if (!group) {
+        byThread.set(state.id, {state, rollouts:[state]});
+        continue;
+      }
+      group.rollouts.push(state);
+      // Keep the representative rollout for request and usage metrics.
+      if (state.requests >= group.state.requests) group.state = state;
+    }
+    for (const [id, {state, rollouts}] of byThread) {
+      const meta = metadata.get(id);
+      const session = publicSession(state);
+      if (rollouts.length > 1) Object.assign(session, mergeTurnStats(rollouts));
+      sessions.set(id,{...session,cwd:state.cwd||meta?.cwd,title:meta?.title||state.title,
         model:state.model==='unknown'?(meta?.model||state.model):state.model, archived:!!meta?.archived, dataSource:'jsonl'});
     }
     // Do not duplicate a rollout's totals across forked threads sharing its path.

@@ -3,6 +3,7 @@ export const fields = ['input_tokens', 'cached_input_tokens', 'cache_write_input
 export const usage = (value = {}) => Object.fromEntries(fields.map(key => [key, Math.max(0, Number(value?.[key]) || 0)]));
 const add = (a, b) => Object.fromEntries(fields.map(key => [key, a[key] + b[key]]));
 const cap = (items, count = 500) => { if (items.length > count) items.splice(0, items.length - count); };
+const anonymousTurn = Symbol('turn without ID');
 const detach = value => Buffer.from(String(value).slice(0, 320)).toString();
 export function quota(value) {
   const result = {};
@@ -44,7 +45,10 @@ export function consume(s, r) {
   }
   if (r.type === 'turn_context') {
     if (!p.turn_id || !s._turnIds.has(p.turn_id)) {
-      s.turns++; s.turnHistory.push({ id: p.turn_id || String(s.turns), time, model: p.model || s.model }); cap(s.turnHistory);
+      s.turns++;
+      const entry = { id: p.turn_id || String(s.turns), time, model: p.model || s.model };
+      if (!p.turn_id) entry[anonymousTurn] = true;
+      s.turnHistory.push(entry); cap(s.turnHistory);
       if (p.turn_id) s._turnIds.add(p.turn_id);
     }
     s.model = p.model || s.model;
@@ -134,6 +138,27 @@ export function consume(s, r) {
     }
   }
 }
+export function mergeTurnStats(rollouts) {
+  const ids = new Set(), recorded = new Map(), anonymous = [];
+  let anonymousCount = 0;
+  for (const rollout of rollouts) {
+    // Full ID sets survive even when older entries age out of the display history.
+    for (const id of rollout._turnIds) ids.add(id);
+    anonymousCount += rollout.turns - rollout._turnIds.size;
+    for (const turn of rollout.turnHistory) {
+      if (turn[anonymousTurn]) {
+        anonymous.push(turn);
+        continue;
+      }
+      const previous = recorded.get(turn.id);
+      if (!previous || turn.time < previous.time) recorded.set(turn.id, turn);
+    }
+  }
+  const turnHistory = [...recorded.values(), ...anonymous].sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  cap(turnHistory);
+  return { turns: ids.size + anonymousCount, turnHistory };
+}
+
 export function publicSession(s) {
   const out = Object.fromEntries(Object.entries(s).filter(([key]) => !key.startsWith('_')));
   out.hitRate = s.total.input_tokens ? 100 * s.total.cached_input_tokens / s.total.input_tokens : 0;
