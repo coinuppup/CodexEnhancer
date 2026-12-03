@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {retireOldHelper} from './sidecar-upgrade.mjs';
 import {validTarget} from './runtime-ui.mjs';
-import {windowsDesktop} from './windows.mjs';
+import {closeWindowsDesktop, windowsDesktop} from './windows.mjs';
 const bundleId='com.openai.codex';
 function macClientRunning(){
   return execFileSync('/usr/bin/osascript',['-e',`application id "${bundleId}" is running`],{encoding:'utf8'}).trim()==='true';
@@ -50,11 +50,16 @@ export async function launch() {
   const args=['--remote-debugging-address=127.0.0.1',`--remote-debugging-port=${cdpPort}`,`--remote-allow-origins=http://127.0.0.1:${cdpPort}`];
   if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,'--args',...args]);
   if(process.platform==='win32'){
-    const child=spawn(await windowsDesktop(),args,{detached:true,stdio:'ignore',windowsHide:false});
+    const executable = await windowsDesktop();
+    if (process.argv.includes('--interactive') && !(await desktopReady(cdpPort))) {
+      await closeWindowsDesktop(executable, { force: process.argv.includes('--force-restart') });
+    }
+    const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false});
     await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();
   }
   let reachable=false;
-  for(let attempt=0;attempt<30;attempt++){
+  const windowsDeadline = Date.now() + 60000;
+  for(let attempt=0;process.platform==='win32'?Date.now()<windowsDeadline:attempt<30;attempt++){
     if(await desktopReady(cdpPort)){
       reachable=true;
       const helper=await health(port);
@@ -72,4 +77,4 @@ export async function launch() {
     process.exitCode=1;
   }
 }
-if(process.argv[1]===fileURLToPath(import.meta.url))launch().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(process.argv[1]===fileURLToPath(import.meta.url))launch().catch(error=>{console.error(error.message);process.exitCode=error.code==='CE_DESKTOP_STILL_RUNNING'?2:1;});

@@ -5,13 +5,13 @@
 ## 安装与启动
 
 1. 安装 Codex 桌面客户端。[下载 Codex](https://openai.com/codex/)
-2. 下载本项目的 ZIP，完整解压到固定文件夹。阅读器和图表资源已随仓库提供。[下载最新版](https://github.com/coinuppup/CodexEnhancer/archive/refs/heads/master.zip)
+2. 下载本项目的 ZIP，完整解压到固定文件夹。阅读器和图表资源已随仓库提供。[下载最新版](https://github.com/coinuppup/CodexEnhancer/archive/HEAD.zip)
 3. 按系统启动，然后打开一个对话。已有用量记录时，输入框旁会显示指标。
 
 | 系统 | 启动方式 |
 | --- | --- |
 | macOS | 双击 `launch.command` 或 `CodexEnhancer (Debug).app`。日常使用可将启动器替身放在桌面。若提示“退出并重新连接”，先等当前任务结束再确认。启动器可以使用 Codex 自带的 Node.js；若提示缺少运行时，请安装 Node.js 22.13 或更高版本。 |
-| Windows | 安装 Node.js 22.13 或更高版本，正常退出已有 Codex 进程，再双击 `launch.cmd`。自定义安装位置可通过 `CE_CODEX_EXE` 指定。 |
+| Windows | 安装 [Node.js](https://nodejs.org/en/download) 22.13 或更高版本，再双击 `launch.cmd`。启用增强需要重启时，启动器会先尝试正常关闭应用。如果进程留在托盘，请等任务结束，再按 `Y` 确认退出并重启。启动器从 Microsoft Store 安装包读取桌面入口，自定义安装位置可通过 `CE_CODEX_EXE` 指定。 |
 
 在原文件夹更新后，再次双击启动器会切换到新版增强服务，桌面替身可继续使用。
 
