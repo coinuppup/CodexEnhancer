@@ -12,7 +12,8 @@ async function exercisePalette(){
   const id='aaaabbbb-1111-4111-8111-111111111111';
   side.dataset.threadId=id;
   side.style.cssText='position:fixed;left:8px;right:8px;top:88px;bottom:8px;background:Canvas';
-  const editor=document.createElement('textarea');editor.dataset.codexComposer='';
+  let editor=document.createElement('textarea');editor.dataset.codexComposer='';
+  if(innerHeight>500)side.style.top=innerHeight-210+'px';
   side.append(editor);document.body.append(side);
   const mainAttributes=['data-composer-placement','data-app-shell-focus-area'];
   const previous=mainAttributes.map(name=>main.getAttribute(name));
@@ -40,9 +41,12 @@ async function exercisePalette(){
   const page=(rows=[],extra={})=>({folder:'/b',parent:null,rows,more:false,nextOffset:null,snapshotId:null,...extra});
   const folder=()=>take('projectFolder');
   const project=path=>{q('.project-picker').click();[...host.shadowRoot.querySelectorAll('.project-option>button:first-child')].find(b=>b.dataset.root===path).click();};
+  const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   try{
     editor.focus();mount();launch.click();
     const initial=await take('fileProjects');
+    q('.close').click();launch.click();await tick();
+    check(!pending.fileProjects.length,'reopening during catalog load issued a duplicate request');
     input('needle');q('.choose').click();
     const picker=await take('chooseProjectFolder');
     initial.resolve(catalog('/a','Cannot load local projects'));
@@ -84,17 +88,38 @@ async function exercisePalette(){
     const nested=await folder();check(nested.args.parts.join('/')==='docs','expansion requested wrong child');
     nested.resolve(page([file('inside','/b/docs')],{folder:'/b/docs',parent:'/b',more:true,nextOffset:100,snapshotId:'child'}));await tick();
     check(q('nav span').title==='/b'&&q('[data-file]').title==='/b/'+special&&!other.closest('.children'),'expansion replaced root or siblings');
-    docs.nextElementSibling.querySelector('.more').click();const nestedPage=await folder();check(nestedPage.args.snapshotId==='child'&&nestedPage.args.parts.join('/')==='docs','nested pagination lost directory');nestedPage.resolve(page([file('second','/b/docs')],{folder:'/b/docs',parent:'/b'}));await tick();
+    docs.nextElementSibling.querySelector('.more').click();const nestedPage=await folder();check(nestedPage.args.snapshotId==='child'&&nestedPage.args.parts.join('/')==='docs','nested pagination lost directory');nestedPage.resolve(page([file('second','/b/docs'),{name:'deep',type:'folder',path:'/b/docs/deep'}],{folder:'/b/docs',parent:'/b'}));await tick();
     other.click();(await folder()).resolve(page([file('sibling','/b/other')],{folder:'/b/other',parent:'/b'}));await tick();
     check(docs.nextElementSibling.querySelectorAll('[data-file]').length===2&&!other.nextElementSibling.hidden,'simultaneous expansions lost content');
+    const deep=docs.nextElementSibling.querySelector('[data-dir]');deep.click();
+    (await folder()).resolve(page(Array.from({length:100},(_,i)=>file('entry-'+i,'/b/docs/deep')),{folder:'/b/docs/deep',parent:'/b/docs'}));await tick();
+    deep.nextElementSibling.querySelector('[data-file]').click();
+    check(inserted.at(-1).path==='/b/docs/deep/entry-0','expanded file inserted into the wrong draft');
+    q('.items').scrollTop=340;q('section').scrollTop=340;await frame();
+    const saved={items:q('.items').scrollTop,section:q('section').scrollTop};
+    check(saved.items+saved.section>100,'fixture did not create a scrolled file tree');
+    const first=q('.items').firstElementChild;
+    for(let i=0;i<6;i++){
+      if(i%3===0)q('.close').click();
+      else if(i%3===1)document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      else document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+      launch.focus({preventScroll:true});launch.click();await frame();
+      check(q('.items').firstElementChild===first&&deep.getAttribute('aria-expanded')==='true'&&!deep.nextElementSibling.hidden,'reopen rebuilt the expanded tree');
+      check(Math.abs(q('.items').scrollTop-saved.items)<=1&&Math.abs(q('section').scrollTop-saved.section)<=1,'reopen lost scroll position '+JSON.stringify({i,viewport:[innerWidth,innerHeight],saved,actual:{items:q('.items').scrollTop,section:q('section').scrollTop}}));
+      check(docs.nextElementSibling.querySelectorAll('[data-file]').length===102,'reopen lost loaded child pages');
+      check(!pending.fileProjects.length&&!pending.projectFolder.length,'cached reopen performed filesystem reads');
+    }
+    q('.close').click();globalThis.__ceFilePaletteMount(null);
+    const replacement=editor.cloneNode();replacement.__reactFiber$fixture=editor.__reactFiber$fixture;
+    editor.replaceWith(replacement);editor=replacement;editor.focus();mount();launch.click();await frame();
+    check(q('.items').firstElementChild===first&&!deep.nextElementSibling.hidden,'same-thread editor remount cleared cached tree');
+    deep.nextElementSibling.querySelector('[data-file]').click();check(inserted.at(-1).path==='/b/docs/deep/entry-0','cached file reference failed after editor remount');
     docs.click();check(docs.nextElementSibling.hidden&&!other.nextElementSibling.hidden,'collapse hid a sibling');
     docs.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
     (await folder()).resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
     q('.close').click();launch.click();
-    (await take('fileProjects')).resolve(catalog(null));
-    const reopened=await folder();
-    check(reopened.args.root==='/b'&&reopened.args.parts.join('/')==='docs','explicit folder lost on reopen');
-    reopened.resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
+    await frame();
+    check(q('nav span').title==='/b/docs'&&!pending.fileProjects.length&&!pending.projectFolder.length,'explicit folder lost on cached reopen');
     project('/a');(await folder()).resolve(page([file('a','/a')],{folder:'/a',parent:'/'}));await tick();
     q('.back').click();const past=await folder();check(past.args.root==='/b'&&past.args.parts.join('/')==='docs','back lost previous project/directory');past.resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
     q('.forward').click();const next=await folder();check(next.args.root==='/a'&&!next.args.parts.length,'forward lost project');next.resolve(page([],{folder:'/a',parent:'/'}));await tick();
@@ -111,12 +136,18 @@ async function exercisePalette(){
     const filtered=await folder();check(filtered.args.query==='small'&&filtered.args.snapshotId===null,'filter failed to restart listing');
     filtered.resolve(page([file('small','/a')],{folder:'/a'}));await tick();
     check(q('[data-file]').title==='/a/small','filter did not recover directory');
-    // Close with a listing pending. The next opening has its own responses.
+    // A read already in flight can finish into this same hidden view.
     input('late');const late=await folder();q('.close').click();launch.click();
-    (await take('fileProjects')).resolve(catalog(null));
-    const same=await folder();check(same.args.root==='/a','explicit dropdown selection lost');
-    same.resolve(page([file('latest','/a')],{folder:'/a'}));late.resolve(page([file('obsolete')]));await tick();
-    check(q('[data-file]').title==='/a/latest','closed session wrote new listing');
+    check(!pending.fileProjects.length&&!pending.projectFolder.length,'reopen duplicated an in-flight listing');
+    q('.close').click();late.resolve(page([file('latest','/a')],{folder:'/a'}));await tick();launch.click();await frame();
+    check(q('[data-file]').title==='/a/latest'&&q('input').value==='late','hidden response did not populate the cached filtered view');
+    input('old-thread');const orphan=await folder();
+    side.dataset.threadId='aaaabbbb-1111-4111-8111-333333333333';editor.focus();mount();launch.click();
+    (await take('fileProjects')).resolve(catalog('/a'));const current=await folder();
+    orphan.resolve(page([file('obsolete','/b')]));current.resolve(page([file('latest','/a')],{folder:'/a'}));await tick();
+    check(q('[data-file]').title==='/a/latest'&&!q('input').value,'previous thread response leaked into the new thread');
+    q('.refresh').click();(await take('fileProjects')).resolve(catalog('/a'));
+    (await folder()).resolve(page([file('refreshed','/a')],{folder:'/a'}));await tick();check(q('[data-file]').title==='/a/refreshed','explicit refresh did not read updated contents');
     q('.project-picker').click();[...host.shadowRoot.querySelectorAll('.remove')].find(b=>b.dataset.root==='/b').click();
     const removed=await take('removeProjectFolder');check(removed.args.root==='/b','remove targeted wrong menu option');removed.resolve(true);
     (await take('fileProjects')).resolve({projects:[{root:'/a',name:'A'}],current:'/a',hiddenCount:1});(await folder()).resolve(page([file('latest','/a')],{folder:'/a'}));await tick();
@@ -139,9 +170,11 @@ export async function verifyFilePalette(c,evaluate){
   const viewport=await evaluate('({width:innerWidth,height:innerHeight,deviceScaleFactor:devicePixelRatio,mobile:false})');
   const originalThread=await evaluate('__ceTransport.currentId()');
   try{
-    await c.call('Emulation.setDeviceMetricsOverride',{width:320,height:330,deviceScaleFactor:1,mobile:false});
-    const result=await evaluate('('+exercisePalette.toString()+')().then(()=>true,e=>String(e.stack))');
-    assert.equal(result,true);
+    for(const [width,height] of [[320,330],[1280,900]]){
+      await c.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+      const result=await evaluate('('+exercisePalette.toString()+')().then(()=>true,e=>String(e.stack))');
+      assert.equal(result,true);
+    }
   }finally{
     await c.call('Emulation.setDeviceMetricsOverride',viewport);
     // The temporary editor has no toolbar. The runtime reattaches the strip

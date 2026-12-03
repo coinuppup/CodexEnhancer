@@ -29,7 +29,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     .entry{display:flex;align-items:center;gap:6px;text-align:start;width:100%;min-height:29px;padding:4px 7px;user-select:none}.entry[data-reference],nav [data-reference]{cursor:grab;user-select:none}.entry[data-reference]:active,nav [data-reference]:active{cursor:grabbing}.entry>svg{color:var(--muted)}.entry[data-dir]>svg{color:var(--accent)}
     .entry .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chevron{width:12px;height:14px;flex:none}.chevron svg{width:12px;height:14px}.entry[aria-expanded=true] .chevron svg{transform:rotate(90deg)}.children{margin-left:13px;padding-left:8px;border-left:1px solid var(--line)}
     .status{color:var(--muted);padding:8px 7px;margin:0}.more{display:block;margin:4px auto;color:var(--accent)}
-  </style><section role="dialog"><header><strong></strong><button type="button" class="close">×</button></header>
+  </style><section role="dialog"><header><strong></strong><button type="button" class="refresh">${icon('<path d="M16.5 8a6.5 6.5 0 1 0 .2 3M16.5 3.5V8H12"/>')}</button><button type="button" class="close">×</button></header>
   <div class="location"><button type="button" class="project-picker" aria-expanded="false" aria-controls="ce-project-menu"><span></span>${arrow}</button><button type="button" class="choose">＋</button></div>
   <p class="warning status" role="status" hidden></p><nav><button type="button" class="back">${arrow}</button><button type="button" class="forward">${arrow}</button><button type="button" class="up">${arrow}</button><span dir="auto"></span></nav>
   <input type="search"><div class="items" role="tree"></div></section><div class="project-menu" id="ce-project-menu" hidden></div>`;
@@ -37,8 +37,9 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   const picker=$('.project-picker'),menu=$('.project-menu'),input=$('input'),items=$('.items'),up=$('.up'),choose=$('.choose');
   const warning=$('.warning'),crumb=$('nav span'),back=$('.back'),forward=$('.forward');
   let active,thread,root='',manualRoot='',parts=[],catalog=[],hiddenCount=0,parentPath=null;
-  let opening=0,catalogRequest=0,folderRequest=0,catalogReady=false,rootNode;
-  let filterTimer,layoutFrame,history=[],historyIndex=-1,navigationRequest=0;
+  let opening=0,catalogRequest=0,folderRequest=0,catalogReady=false,catalogLoading=false,rootNode;
+  let filterTimer,layoutFrame,scrollFrame,history=[],historyIndex=-1,navigationRequest=0;
+  let savedScroll={items:0,section:0};
   const selectPrompt=()=>tr('选择一个项目文件夹','Choose a project folder','選擇專案資料夾');
   const controlReason=()=>tr('路径含控制字符，无法插入引用','Path contains a control character and cannot be referenced','路徑含控制字元，無法插入引用');
   const remoteReason=()=>tr('项目文件引用仅适用于本地对话','Project file references require a local conversation','專案檔案引用僅適用於本機對話');
@@ -49,6 +50,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     const title=tr('项目文件','Project files','專案檔案');
     launch.lastElementChild.textContent=tr('文件','Files','檔案');label(launch,launch.disabled?remoteReason():title);label($('section'),title);
     $('strong').textContent=title;label($('.close'),tr('关闭','Close','關閉'));
+    label($('.refresh'),tr('刷新项目和目录','Refresh projects and folder','重新整理專案與目錄'));
     label(picker,tr('选择项目','Select project','選擇專案'));label(choose,tr('添加文件夹','Add folder','新增資料夾'));
     label(menu,tr('项目和文件夹','Projects and folders','專案與資料夾'));label(back,tr('后退','Back','上一個位置'));label(forward,tr('前进','Forward','下一個位置'));label(up,upLabel());
     input.placeholder=tr('筛选当前目录','Filter this folder','篩選目前資料夾');input.setAttribute('aria-label',input.placeholder);syncControls();
@@ -88,11 +90,26 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   }
   function clearFolder(){
     ++folderRequest;clearTimeout(filterTimer);parentPath=null;rootNode=null;
+    savedScroll={items:0,section:0};cancelAnimationFrame(scrollFrame);
     directorySource(up,null);directorySource(crumb,null);crumb.textContent='';crumb.title='';
     items.replaceChildren();items.scrollTop=0;$('section').scrollTop=0;syncControls();
   }
-  function clearCatalog(){++catalogRequest;catalogReady=false;catalog=[];setMenu(false);menu.replaceChildren();warning.hidden=true;warning.textContent='';clearFolder();}
-  function close(focus=false){++opening;++navigationRequest;host.hidden=true;launch.setAttribute('aria-expanded','false');clearCatalog();choose.disabled=false;if(focus)launch.focus();}
+  function clearCatalog(){++catalogRequest;catalogReady=false;catalogLoading=false;catalog=[];setMenu(false);menu.replaceChildren();warning.hidden=true;warning.textContent='';clearFolder();}
+  function close(focus=false){
+    if(!host.hidden)savedScroll={items:items.scrollTop,section:$('section').scrollTop};
+    ++opening;++navigationRequest;clearTimeout(filterTimer);cancelAnimationFrame(scrollFrame);
+    host.hidden=true;launch.setAttribute('aria-expanded','false');setMenu(false);choose.disabled=false;
+    if(focus)launch.focus({preventScroll:true});
+  }
+  function restoreScroll(){
+    const restore=()=>{if(!host.hidden){$('section').scrollTop=savedScroll.section;items.scrollTop=savedScroll.items;}};
+    restore();cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(restore);
+  }
+  function resumeNode(node){
+    if(!node||node.epoch!==folderRequest)return;
+    if(!node.loaded&&!node.loading){void loadNode(node);return;}
+    for(const child of node.children)if(!child.container.hidden)resumeNode(child);
+  }
   // A portal owning focus must retain the draft that opened it, even when the
   // native unfocused-editor fallback points to a different visible composer.
   function paletteOwner(){
@@ -125,7 +142,8 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     if(entry.type==='folder'){
       button.dataset.dir='';button.setAttribute('aria-expanded','false');directorySource(button,entry.path);
       const children=document.createElement('div');children.className='children';children.hidden=true;children.setAttribute('role','group');branch.append(children);
-      const child={container:children,parts:[...node.parts,entry.name],query:'',epoch:node.epoch,request:0,loaded:false,loading:false,next:null};
+      const child={container:children,parts:[...node.parts,entry.name],query:'',epoch:node.epoch,request:0,loaded:false,loading:false,next:null,children:[]};
+      node.children.push(child);
       button.onclick=()=>{children.hidden=!children.hidden;button.setAttribute('aria-expanded',String(!children.hidden));if(!children.hidden&&!child.loaded&&!child.loading)void loadNode(child);};
       button.ondblclick=event=>{event.preventDefault();navigate({root,parts:child.parts});};
       if(!blocked)button.title+='\n'+tr('单击展开/收起，双击在此目录浏览；拖动引用','Click to expand/collapse, double-click to browse here; drag to reference','點選展開/收合，連按兩下在此瀏覽；拖曳引用');
@@ -138,8 +156,10 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     const page=append?node.next:{offset:0,snapshotId:null};if(!page)return;
     const seq=++node.request;node.loading=true;node.next=null;
     node.container.querySelector(':scope>.more')?.remove();
-    if(!append)status(node.container,tr('正在读取…','Loading…','正在讀取…'));
-    const valid=()=>seq===node.request&&node.epoch===folderRequest&&!host.hidden&&node.container.isConnected;
+    if(!append){node.children=[];status(node.container,tr('正在读取…','Loading…','正在讀取…'));}
+    // Closing hides this same view. An already-started read may finish into
+    // its cache; changing directory/thread still invalidates the epoch.
+    const valid=()=>seq===node.request&&node.epoch===folderRequest&&node.container.isConnected;
     try{
       const data=await transport.call('projectFolder',{root,parts:[...node.parts],query:node.query,...page});
       if(!valid())return;
@@ -151,13 +171,13 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
       if(recovering){const p=document.createElement('p');p.className='status';p.setAttribute('role','status');p.textContent=tr('目录快照已过期，已重新载入。','The listing expired and has been reloaded.','目錄快照已過期，已重新載入。');node.container.prepend(p);}
       node.loaded=true;
       if(data.more){node.next={offset:data.nextOffset,snapshotId:data.snapshotId};const more=document.createElement('button');more.type='button';more.className='more';more.textContent=tr('显示更多','Show more','顯示更多');more.onclick=()=>loadNode(node,true);node.container.append(more);}
-    }catch(error){if(!valid())return;if(append&&error.message==='Listing snapshot expired')await loadNode(node,false,true);else status(node.container,tr('无法读取此目录。可返回上一级或切换项目。','Cannot read this folder. Go up or choose another project.','無法讀取此目錄。可返回上一層或切換專案。'));}
+    }catch(error){if(!valid())return;if(append&&error.message==='Listing snapshot expired'){node.loaded=false;await loadNode(node,false,true);}else{node.loaded=false;status(node.container,tr('无法读取此目录。可返回上一级或切换项目。','Cannot read this folder. Go up or choose another project.','無法讀取此目錄。可返回上一層或切換專案。'));}}
     finally{if(seq===node.request)node.loading=false;}
   }
   async function listing(){
     if(!catalogReady||host.hidden)return;clearFolder();
     if(!root){status(items,selectPrompt());if(shadow.activeElement===input)picker.focus({preventScroll:true});return;}
-    rootNode={container:items,parts:[...parts],query:input.value,epoch:folderRequest,request:0,loaded:false,loading:false,next:null};
+    rootNode={container:items,parts:[...parts],query:input.value,epoch:folderRequest,request:0,loaded:false,loading:false,next:null,children:[]};
     await loadNode(rootNode);
   }
   function buildMenu(){
@@ -179,7 +199,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     catch{if(session===opening){warning.hidden=false;warning.textContent=tr('无法保存目录列表，请重试。','Cannot save folder list. Try again.','無法儲存目錄清單，請重試。');}}
   }
   async function projects({preferred='',removed=''}={}){
-    clearCatalog();const seq=catalogRequest;
+    clearCatalog();const seq=catalogRequest;catalogLoading=true;
     status(items,tr('正在读取…','Loading…','正在讀取…'));
     try{
       const data=await transport.call('fileProjects',{thread});if(seq!==catalogRequest)return;
@@ -191,9 +211,16 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
       if(preferred){manualRoot=preferred;input.value='';}
       catalogReady=true;buildMenu();remember();syncControls();await listing();
     }catch{if(seq===catalogRequest)status(items,tr('无法载入本地项目','Cannot load local projects','無法載入本機專案'));}
+    finally{if(seq===catalogRequest)catalogLoading=false;}
   }
-  launch.onclick=()=>{if(!host.hidden){close(true);return;}if(!ownsDraft())return;host.hidden=false;launch.setAttribute('aria-expanded','true');place();input.focus();void projects();};
+  launch.onclick=()=>{
+    if(!host.hidden){close(true);return;}if(!ownsDraft())return;
+    host.hidden=false;launch.setAttribute('aria-expanded','true');place();input.focus({preventScroll:true});
+    if(catalogReady){if(rootNode)resumeNode(rootNode);else void listing();restoreScroll();}
+    else if(!catalogLoading)void projects();
+  };
   $('.close').onclick=()=>close(true);
+  $('.refresh').onclick=()=>{void projects();};
   picker.onclick=()=>{buildMenu();setMenu(menu.hidden);};
   back.onclick=()=>{if(historyIndex>0){--historyIndex;navigate(history[historyIndex],{record:false});}};
   forward.onclick=()=>{if(historyIndex<history.length-1){++historyIndex;navigate(history[historyIndex],{record:false});}};
@@ -217,10 +244,18 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   const resize=new ResizeObserver(reposition);resize.observe(launch);
   function mount(editor){
     editor=paletteOwner()||editor;const id=editor&&composer.thread(editor);
-    if(active!==editor||thread!==id){close();if(!id||thread!==id){manualRoot='';root='';parts=[];input.value='';history=[];historyIndex=-1;}active=editor;thread=id;}
+    // Native draft updates can briefly remove the editor. Keep the hidden
+    // view until a real editor identifies whether the conversation changed.
+    if(!editor){close();launch.remove();return;}
+    if(active!==editor||thread!==id){
+      close();const changed=!id||thread!==id;
+      if(changed){clearCatalog();manualRoot='';root='';parts=[];input.value='';history=[];historyIndex=-1;}
+      active=editor;thread=id;
+      if(!changed)for(const node of shadow.querySelectorAll('[data-reference]')){const row=fileRows.get(node);if(row)fileRows.set(node,{...row,editor,thread});}
+    }
     const box=editor?.closest('[data-codex-composer-root],form');if(!box){launch.remove();return;}if(launch.parentElement!==box)box.prepend(launch);
-    const remote=!isLocalFileComposer(editor,id);if(remote&&!host.hidden)close();if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(!host.hidden)place();
+    const remote=!isLocalFileComposer(editor,id);if(remote&&!launch.disabled){close();clearCatalog();}if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(!host.hidden)place();
   }
   globalThis.__ceFilePaletteMount=mount;mount(composer.editor());
-  signal.addEventListener('abort',()=>{close();resize.disconnect();cancelAnimationFrame(layoutFrame);delete composer.paletteOwner;delete globalThis.__ceFilePaletteMount;host.remove();launch.remove();},{once:true});
+  signal.addEventListener('abort',()=>{close();clearCatalog();resize.disconnect();cancelAnimationFrame(layoutFrame);delete composer.paletteOwner;delete globalThis.__ceFilePaletteMount;host.remove();launch.remove();},{once:true});
 }
