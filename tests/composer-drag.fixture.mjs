@@ -175,8 +175,8 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     const panel="document.querySelector('#ce-project-files').shadowRoot";
     async function waitFor(expression){for(let i=0;i<60;i++){if(await evaluate(expression))return;await delay(50);}assert.fail(expression);}
     await evaluate("document.querySelector('[data-ce-project-files]').click()");
-    await waitFor("Array.from("+panel+".querySelectorAll('option')).some(o=>o.value==="+JSON.stringify(otherProject)+")");
-    await inPage(path=>{const s=document.querySelector('#ce-project-files').shadowRoot.querySelector('select');s.value=path;s.dispatchEvent(new Event('change'));},otherProject);
+    await waitFor(panel+".querySelector('.project-picker')?.disabled===false");
+    await inPage(path=>{const s=document.querySelector('#ce-project-files').shadowRoot;s.querySelector('.project-picker').click();[...s.querySelectorAll('.project-option>button:first-child')].find(b=>b.dataset.root===path).click();},otherProject);
     await waitFor(panel+".querySelector('[data-dir]')");
     await drag('panel:[data-dir]');
     const directory=await evaluate('fixtureDragNodes.at(-1).attrs');
@@ -184,6 +184,8 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     assert.ok(directory.fsPath.endsWith('docs'));
     await evaluate(panel+".querySelector('[data-dir]').click()");
     await waitFor(panel+".querySelector('[data-file]')?.textContent.includes('跨项目.md')");
+    await evaluate(panel+".querySelector('[data-dir]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+    await waitFor(panel+".querySelector('nav span').title.endsWith('/docs')");
     await drag('panel:.up');
     assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:otherProject,fsPath:otherProject,label:'Other project',matchType:'directory'});
     await drag('panel:nav span');

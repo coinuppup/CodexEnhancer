@@ -38,6 +38,7 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  const shot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(join(profile,'dashboard.png'),Buffer.from(shot.data,'base64'));if(process.env.CE_SCREENSHOT)await writeFile(process.env.CE_SCREENSHOT,Buffer.from(shot.data,'base64'));
  const projectA=join(profile,'First project'),projectB=join(profile,'Other project');
  await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
+ await mkdir(join(projectB,'experiments'));await writeFile(join(projectB,'experiments','results.csv'),'sample,value\nA,42');await writeFile(join(projectB,'README.md'),'example');
  await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
  await verifyComposerDrag(c,evaluate,id,projectB);
  await verifyFilePalette(c,evaluate);
@@ -64,6 +65,23 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await evaluate("document.documentElement.dataset.theme='light'");
  await preference('dark');await expectPalette('dark');
  await preference('auto');await expectPalette('light');
+ await until(palette+".shadowRoot.querySelector('.project-picker').disabled===false");
+ await evaluate(`(()=>{const s=${palette}.shadowRoot;s.querySelector('.project-picker').click();[...s.querySelectorAll('.project-option>button:first-child')].find(b=>b.dataset.root===${JSON.stringify(projectB)}).click();})()`);
+ await until(palette+".shadowRoot.querySelectorAll('[data-dir]').length===2");
+ await evaluate(`[...${palette}.shadowRoot.querySelectorAll('[data-dir]')].forEach(b=>b.click())`);
+ await until(palette+".shadowRoot.querySelectorAll('.children [data-file]').length===2");
+ assert.equal(await evaluate(palette+".shadowRoot.querySelectorAll('.items>[hidden]').length"),0);
+ if(process.env.CE_FILE_PALETTE_SCREENSHOT_DIR){
+   const dir=process.env.CE_FILE_PALETTE_SCREENSHOT_DIR;await mkdir(dir,{recursive:true});
+   for(const mode of ['light','dark']){
+     await preference(mode);await expectPalette(mode);
+     const clip=await evaluate(`(()=>{const r=${palette}.getBoundingClientRect();return {x:Math.max(0,r.left-12),y:Math.max(0,r.top-12),width:r.width+24,height:r.height+24,scale:1};})()`);
+     const shot=await c.call('Page.captureScreenshot',{format:'png',clip});await writeFile(join(dir,'file-tree-'+mode+'.png'),Buffer.from(shot.data,'base64'));
+   }
+   await evaluate(palette+".shadowRoot.querySelector('.project-picker').click()");
+   const shot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(join(dir,'project-menu.png'),Buffer.from(shot.data,'base64'));
+   await preference('auto');
+ }
  await evaluate(palette+".shadowRoot.querySelector('.close').click();delete window.themeControls;delete document.documentElement.dataset.theme;document.querySelector('form').style.background='#fafafa'");
  await c.call('Emulation.setEmulatedMedia',{features:[]});
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
@@ -163,6 +181,9 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await evaluate('document.getElementById("query").value="needle";document.getElementById("find").click()');await until('document.getElementById("matches").textContent.includes("2")');
  await evaluate('document.getElementById("outlineToggle").click();document.querySelector("#outline button").click()');await until('__ceReaderState().page===2');
  const scale=await evaluate('__ceReaderState().scale');await evaluate('document.getElementById("zoomIn").click()');assert.ok(await evaluate('__ceReaderState().scale')>scale);
+ // PDF.js preserves the scroll position during a scale change on animation
+ // frames. Let that update finish before exercising an independent page jump.
+ await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
  await evaluate('document.getElementById("page").value=1;document.getElementById("page").dispatchEvent(new Event("change"))');await until('__ceReaderState().page===1');
  await until('!!document.querySelector(".annotationLayer a")');await evaluate('document.querySelector(".annotationLayer a").click()');await until('__ceReaderState().page===2');
  if(process.env.CE_READER_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_READER_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}

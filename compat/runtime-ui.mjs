@@ -55,6 +55,9 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
     else if(q.method==='fileProjects')data=await files.projects(q.args?.thread?store.detail(q.args.thread)?.cwd:null);
     else if(q.method==='projectFolder')data=await files.list(q.args);
     else if(q.method==='chooseProjectFolder')data=await files.choose();
+    else if(q.method==='parentProjectFolder')data=files.parent(q.args);
+    else if(q.method==='removeProjectFolder'){await files.remove(q.args?.root);data=true;}
+    else if(q.method==='restoreProjectFolders'){await files.restore();data=true;}
     else if(q.method==='openLinkedPdf'){
       const path=q.args?.path;
       if(typeof path!=='string'||!path.toLowerCase().endsWith('.pdf')||!grantDocument)throw new Error('Not a PDF');

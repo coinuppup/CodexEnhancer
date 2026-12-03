@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {homedir} from 'node:os';
 import path, {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {lstat, opendir, readFile, realpath, stat} from 'node:fs/promises';
+import {lstat, mkdir, opendir, readFile, realpath, rename, rm, stat, writeFile} from 'node:fs/promises';
 
 const run=promisify(execFile);
 async function within(root,target){
@@ -68,10 +68,32 @@ async function directoryKey(root){
   return 'path:'+(process.platform==='win32'?root.toLowerCase():root);
 }
 
-export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.codex'),roots=[],pick=chooseFolder,maxSnapshotBytes=MAX_CACHE_BYTES}={}){
+export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.codex'),roots=[],pick=chooseFolder,maxSnapshotBytes=MAX_CACHE_BYTES,settingsFile=join(home,'enhancer-project-folders.json')}={}){
   if(!Number.isSafeInteger(maxSnapshotBytes)||maxSnapshotBytes<1||maxSnapshotBytes>MAX_CACHE_BYTES)throw Error('Invalid snapshot budget');
   let known=new Map(),picking,refresh=0,applied=0;
-  const chosen=new Set(),snapshots=new Map();
+  const snapshots=new Map(),browsed=new Set();
+  let savedPromise,mutation=Promise.resolve(),registered=new Map();
+  function settings(){
+    return savedPromise??=readFile(settingsFile,'utf8').then(text=>{
+      const value=JSON.parse(text);
+      if(!value||!Array.isArray(value.added)||!Array.isArray(value.hidden))throw Error('Invalid saved folders');
+      const clean=items=>[...new Set(items.map(value=>normalizeProjectRoot(value)).filter(Boolean))];
+      return {added:clean(value.added),hidden:clean(value.hidden)};
+    }).catch(error=>{if(error.code==='ENOENT')return {added:[],hidden:[]};throw Error('Cannot load saved folders');});
+  }
+  function update(change){
+    const task=mutation.catch(()=>{}).then(async()=>{
+      const current=await settings();
+      const next={added:[...current.added],hidden:[...current.hidden]};
+      await change(next);
+      await mkdir(dirname(settingsFile),{recursive:true,mode:0o700});
+      const temporary=settingsFile+'.'+process.pid+'.tmp';
+      try{await writeFile(temporary,JSON.stringify(next),{mode:0o600});await rename(temporary,settingsFile);}
+      finally{await rm(temporary,{force:true});}
+      savedPromise=Promise.resolve(next);
+    });
+    mutation=task;return task;
+  }
 
   async function projects(cwd){
     const revision=++refresh;
@@ -107,7 +129,10 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
     if(Array.isArray(saved))addSavedRoots(saved);
     else if(saved!==undefined)stateError='Invalid saved workspace roots';
     if(Array.isArray(roots)){for(const root of roots)add(root);}
-    for(const root of chosen)add(root);
+    const original=new Set(candidates.keys());
+    let preferences={added:[],hidden:[]};
+    try{preferences=await settings();}catch(error){stateError=error.message;}
+    for(const root of preferences.added)add(root);
 
     const resolved=await Promise.all(Array.from(candidates,async([root,name])=>{
       const actual=await physicalPath(root);
@@ -115,10 +140,14 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
     }));
     const unique=new Map();
     for(const project of resolved)if(!unique.has(project.key))unique.set(project.key,project);
-    const catalog=Array.from(unique.values());
+    const hiddenKeys=new Set(await Promise.all(preferences.hidden.map(directoryKey)));
+    const catalog=Array.from(unique.values()).filter(project=>!hiddenKeys.has(project.key));
     if(revision>applied){
       applied=revision;
-      known=new Map(catalog.map(p=>[p.root,p]));
+      // Hidden projects may still be in browsing history. Hiding a menu option
+      // never revokes a location the user has already explicitly browsed.
+      known=new Map(Array.from(unique.values(),p=>[p.root,p]));
+      registered=new Map(resolved.filter(p=>original.has(p.root)).map(p=>[p.root,p]));
     }
     const cwdRoot=normalizeProjectRoot(cwd);
     let active=null;
@@ -132,19 +161,41 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
         dir=parent;
       }
     }
-    return {projects:catalog.map(({root,name})=>({root,name})),current:active?.root||null,stateError};
+    return {projects:catalog.map(({root,name})=>({root,name})),current:active?.root||null,stateError,hiddenCount:preferences.hidden.length};
   }
 
   async function choose(){
     if(!picking)picking=pick().then(async value=>{
       const root=normalizeProjectRoot(value);
       if(!root)return null;
-      chosen.add(root);
       const key=await directoryKey(root);
-      for(const project of known.values())if(project.key===key)return project.root;
-      return root;
+      const existing=Array.from(known.values()).find(project=>project.key===key)?.root||root;
+      await update(async next=>{
+        const hidden=await Promise.all(next.hidden.map(async path=>({path,key:await directoryKey(path)})));
+        next.hidden=hidden.filter(item=>item.key!==key).map(item=>item.path);
+        if(!next.added.includes(existing))next.added.push(existing);
+      });
+      browsed.add(existing);return existing;
     }).finally(()=>{picking=null;});
     return picking;
+  }
+
+  async function remove(root){
+    if(!known.has(root))throw Error('Unknown project folder');
+    const key=known.get(root).key;
+    await update(async next=>{
+      const added=await Promise.all(next.added.map(async path=>({path,key:await directoryKey(path)})));
+      next.added=added.filter(item=>item.key!==key).map(item=>item.path);
+      if(Array.from(registered.values()).some(project=>project.key===key)&&!next.hidden.includes(root))next.hidden.push(root);
+    });
+    browsed.add(root);
+  }
+  async function restore(){await update(next=>{next.hidden=[];});}
+  function parent({root}={}){
+    if(!known.has(root)&&!browsed.has(root))throw Error('Unknown project folder');
+    const target=dirname(root);
+    if(target===root)return null;
+    browsed.add(target);return target;
   }
 
   function pruneSnapshots(){
@@ -170,10 +221,10 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
   // null starts a stable listing, a returned ID continues it, and omission
   // preserves the original live offset API. Tokens belong to one listing.
   async function list({root,parts=[],query='',offset=0,snapshotId}={}){
-    if(!known.has(root)||!Array.isArray(parts)||parts.some(p=>typeof p!=='string'||!p||p==='.'||p==='..'||p.includes(sep)||p.includes('\0')||process.platform==='win32'&&/[\\/:]/.test(p)))throw Error('Unknown project folder');
+    if(!known.has(root)&&!browsed.has(root)||!Array.isArray(parts)||parts.some(p=>typeof p!=='string'||!p||p==='.'||p==='..'||p.includes(sep)||p.includes('\0')||process.platform==='win32'&&/[\\/:]/.test(p)))throw Error('Unknown project folder');
     if(typeof query!=='string'||!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid listing');
     if(snapshotId===null&&offset!==0||snapshotId!=null&&typeof snapshotId!=='string')throw Error('Invalid listing');
-    const folder=join(root,...parts),parent=parts.length?join(root,...parts.slice(0,-1)):null;
+    const folder=join(root,...parts),parent=dirname(folder)===folder?null:dirname(folder);
     const key=JSON.stringify([root,parts,query]);
     pruneSnapshots();
     const snapshot=typeof snapshotId==='string'?snapshots.get(snapshotId):null;
@@ -225,5 +276,5 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
     if(!more&&snapshot)snapshots.delete(snapshotId);
     return {rows,more,folder,parent,snapshotId:more?snapshotId??null:null,nextOffset:more?end:null};
   }
-  return {projects,choose,list};
+  return {projects,choose,list,parent,remove,restore};
 }

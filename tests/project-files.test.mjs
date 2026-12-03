@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,symlink,rename,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,symlink,rename,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,posix,win32} from 'node:path';
+import {join,dirname,posix,win32} from 'node:path';
 import {normalizeProjectRoot,projectFiles} from '../compat/project-files.mjs';
 
 test('project roots, directory pages, filtering and explicit folder choice',async t=>{
@@ -193,4 +193,53 @@ test('literal characters and Unicode names survive filtering and JSON transport'
     const listing=await catalog.list({root:home,query:name,snapshotId:null});
     assert.deepEqual(JSON.parse(JSON.stringify(listing.rows)),[{name,type:'file',path:join(home,name)}]);
   }
+});
+
+test('explicit parent navigation leaves project boundaries and history grants survive catalog refresh',async t=>{
+  const home=await temporaryHome(t),root=join(home,'project'),sibling=join(home,'sibling');
+  await Promise.all([mkdir(root),mkdir(sibling)]);await writeFile(join(sibling,'outside.md'),'keep');
+  const catalog=projectFiles({home,roots:[root]});await catalog.projects(root);
+  await assert.rejects(catalog.list({root:home}),/Unknown project/);
+  assert.equal((await catalog.list({root})).parent,home);
+  assert.equal(catalog.parent({root}),home);
+  assert.ok((await catalog.list({root:home})).rows.some(row=>row.name==='sibling'));
+  assert.equal((await catalog.list({root:home,parts:['sibling']})).rows[0].name,'outside.md');
+  await catalog.projects(root);
+  assert.equal((await catalog.list({root:home,parts:['sibling']})).rows[0].name,'outside.md');
+  assert.throws(()=>catalog.parent({root:join(home,'unknown')}),/Unknown project/);
+  let current=home;
+  for(;;){const parent=catalog.parent({root:current});if(!parent)break;assert.equal(parent,dirname(current));current=parent;}
+  assert.equal(catalog.parent({root:current}),null);
+});
+
+test('added and removed folders persist across fresh services without changing native state or disk files',async t=>{
+  const home=await temporaryHome(t),registered=join(home,'registered'),added=join(home,'自定义目录');
+  await Promise.all([mkdir(registered),mkdir(added)]);const file=join(added,'keep.txt');await writeFile(file,'unchanged');
+  const native=join(home,'.codex-global-state.json'),state=JSON.stringify({'electron-saved-workspace-roots':[registered]});await writeFile(native,state);
+  let catalog=projectFiles({home,pick:async()=>added});await catalog.projects(registered);await catalog.choose();
+  catalog=projectFiles({home});assert.deepEqual((await catalog.projects()).projects.map(p=>p.root),[registered,added]);
+  await catalog.remove(registered);await catalog.remove(added);
+  await catalog.projects();assert.equal((await catalog.list({root:added})).rows[0].name,'keep.txt');
+  catalog=projectFiles({home});let result=await catalog.projects(registered);
+  assert.deepEqual(result.projects,[]);assert.equal(result.current,null);assert.equal(result.hiddenCount,1);
+  await catalog.restore();catalog=projectFiles({home});result=await catalog.projects(registered);
+  assert.deepEqual(result.projects.map(p=>p.root),[registered]);assert.equal(result.hiddenCount,0);
+  assert.equal(await readFile(native,'utf8'),state);assert.equal(await readFile(file,'utf8'),'unchanged');
+});
+
+test('re-adding a hidden alias restores one physical project and serial writes retain both choices',async t=>{
+  const home=await temporaryHome(t),root=join(home,'project'),alias=join(home,'alias'),extra=join(home,'extra');
+  await Promise.all([mkdir(root),mkdir(extra)]);await symlink(root,alias,process.platform==='win32'?'junction':'dir');
+  let pick=alias;const catalog=projectFiles({home,roots:[root],pick:async()=>pick});
+  await catalog.projects(root);await catalog.remove(root);assert.equal((await catalog.projects()).projects.length,0);
+  await catalog.choose();let result=await catalog.projects(root);assert.deepEqual(result.projects.map(p=>p.root),[root]);
+  pick=extra;await Promise.all([catalog.remove(root),catalog.choose()]);
+  result=await projectFiles({home,roots:[root]}).projects();assert.deepEqual(result.projects.map(p=>p.root),[extra]);assert.equal(result.hiddenCount,1);
+});
+
+test('damaged saved-folder settings are reported and never overwritten by a mutation',async t=>{
+  const home=await temporaryHome(t),settingsFile=join(home,'enhancer-project-folders.json');await writeFile(settingsFile,'{broken');
+  const catalog=projectFiles({home,roots:[home],pick:async()=>home});
+  assert.ok((await catalog.projects(home)).stateError);await assert.rejects(catalog.choose(),/Cannot load saved folders/);
+  assert.equal(await readFile(settingsFile,'utf8'),'{broken');
 });

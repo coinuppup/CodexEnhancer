@@ -27,7 +27,7 @@ async function exercisePalette(){
   const launch=document.querySelector('[data-ce-project-files]');
   const mount=()=>globalThis.__ceFilePaletteMount(codexComposer.editor());
   const input=value=>{q('input').value=value;q('input').dispatchEvent(new Event('input'));};
-  const pending={fileProjects:[],projectFolder:[],chooseProjectFolder:[]};
+  const pending={fileProjects:[],projectFolder:[],chooseProjectFolder:[],parentProjectFolder:[],removeProjectFolder:[],restoreProjectFolders:[]};
   const transport=globalThis.__ceTransport,original=transport.call;
   transport.call=(key,args)=>Object.hasOwn(pending,key)?
     new Promise((resolve,reject)=>pending[key].push({args,resolve,reject})):original(key,args);
@@ -39,6 +39,7 @@ async function exercisePalette(){
   const file=(name,root='/b')=>({name,type:'file',path:root+'/'+name});
   const page=(rows=[],extra={})=>({folder:'/b',parent:null,rows,more:false,nextOffset:null,snapshotId:null,...extra});
   const folder=()=>take('projectFolder');
+  const project=path=>{q('.project-picker').click();[...host.shadowRoot.querySelectorAll('.project-option>button:first-child')].find(b=>b.dataset.root===path).click();};
   try{
     editor.focus();mount();launch.click();
     const initial=await take('fileProjects');
@@ -68,7 +69,7 @@ async function exercisePalette(){
     expired.reject(Error('Listing snapshot expired'));
     const fresh=await folder();check(fresh.args.offset===0&&fresh.args.snapshotId===null,'expired snapshot reused');
     const special='contains\\backslash\\';
-    fresh.resolve(page([file(special),file('bad\tname'),file('delete\x7fname'),{name:'docs',path:'/b/docs',type:'folder'}]));
+    fresh.resolve(page([file(special),file('bad\tname'),file('delete\x7fname'),{name:'docs',path:'/b/docs',type:'folder'},{name:'other',path:'/b/other',type:'folder'}]));
     await tick();
     check(!q('.more')&&q('.items').querySelectorAll('[data-file]').length===1,'stale or unsafe file rows');
     const blocked=[...q('.items').querySelectorAll('.entry:disabled')];
@@ -78,18 +79,31 @@ async function exercisePalette(){
 
     const controlBounds=q('.close').getBoundingClientRect(),panelBounds=host.getBoundingClientRect();
     check(panelBounds.top>=0&&panelBounds.bottom<=innerHeight&&controlBounds.top>=0,'short viewport clips palette controls');
-    q('[data-dir]').click();
+    const docs=q('[data-dir]'),other=host.shadowRoot.querySelectorAll('[data-dir]')[1];
+    docs.click();
+    const nested=await folder();check(nested.args.parts.join('/')==='docs','expansion requested wrong child');
+    nested.resolve(page([file('inside','/b/docs')],{folder:'/b/docs',parent:'/b',more:true,nextOffset:100,snapshotId:'child'}));await tick();
+    check(q('nav span').title==='/b'&&q('[data-file]').title==='/b/'+special&&!other.closest('.children'),'expansion replaced root or siblings');
+    docs.nextElementSibling.querySelector('.more').click();const nestedPage=await folder();check(nestedPage.args.snapshotId==='child'&&nestedPage.args.parts.join('/')==='docs','nested pagination lost directory');nestedPage.resolve(page([file('second','/b/docs')],{folder:'/b/docs',parent:'/b'}));await tick();
+    other.click();(await folder()).resolve(page([file('sibling','/b/other')],{folder:'/b/other',parent:'/b'}));await tick();
+    check(docs.nextElementSibling.querySelectorAll('[data-file]').length===2&&!other.nextElementSibling.hidden,'simultaneous expansions lost content');
+    docs.click();check(docs.nextElementSibling.hidden&&!other.nextElementSibling.hidden,'collapse hid a sibling');
+    docs.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
     (await folder()).resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
     q('.close').click();launch.click();
     (await take('fileProjects')).resolve(catalog(null));
     const reopened=await folder();
     check(reopened.args.root==='/b'&&reopened.args.parts.join('/')==='docs','explicit folder lost on reopen');
     reopened.resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
+    project('/a');(await folder()).resolve(page([file('a','/a')],{folder:'/a',parent:'/'}));await tick();
+    q('.back').click();const past=await folder();check(past.args.root==='/b'&&past.args.parts.join('/')==='docs','back lost previous project/directory');past.resolve(page([],{folder:'/b/docs',parent:'/b'}));await tick();
+    q('.forward').click();const next=await folder();check(next.args.root==='/a'&&!next.args.parts.length,'forward lost project');next.resolve(page([],{folder:'/a',parent:'/'}));await tick();
+    q('.up').click();const parent=await take('parentProjectFolder');check(parent.args.root==='/a','parent request lost root');parent.resolve('/');const outside=await folder();check(outside.args.root==='/'&&!outside.args.parts.length,'parent navigation remained project-bound');outside.resolve(page([],{folder:'/',parent:null}));await tick();check(q('.up').disabled,'filesystem root offers another parent');
     side.dataset.threadId='aaaabbbb-1111-4111-8111-222222222222';editor.focus();mount();launch.click();
-    check(!q('nav span').hasAttribute('data-reference')&&q('.up').disabled&&!q('select').options.length,'old thread exposed controls during loading');
+    check(!q('nav span').hasAttribute('data-reference')&&q('.up').disabled&&q('.project-picker').disabled&&!q('.project-option'),'old thread exposed controls during loading');
     (await take('fileProjects')).resolve(catalog(null));await tick();
-    check(q('select').value===''&&!pending.projectFolder.length,'unknown cwd picked an arbitrary project');
-    q('select').value='/a';q('select').dispatchEvent(new Event('change'));
+    check(!pending.projectFolder.length,'unknown cwd picked an arbitrary project');
+    project('/a');
     (await folder()).resolve(page([],{folder:'/a',filterRequired:true}));await tick();
     const filterHint=q('.items').innerText;
     check(/筛选|篩選|filter/i.test(filterHint)&&!/空目录|空目錄|empty folder/i.test(filterHint),'oversized directory presented as empty');
@@ -103,6 +117,12 @@ async function exercisePalette(){
     const same=await folder();check(same.args.root==='/a','explicit dropdown selection lost');
     same.resolve(page([file('latest','/a')],{folder:'/a'}));late.resolve(page([file('obsolete')]));await tick();
     check(q('[data-file]').title==='/a/latest','closed session wrote new listing');
+    q('.project-picker').click();[...host.shadowRoot.querySelectorAll('.remove')].find(b=>b.dataset.root==='/b').click();
+    const removed=await take('removeProjectFolder');check(removed.args.root==='/b','remove targeted wrong menu option');removed.resolve(true);
+    (await take('fileProjects')).resolve({projects:[{root:'/a',name:'A'}],current:'/a',hiddenCount:1});(await folder()).resolve(page([file('latest','/a')],{folder:'/a'}));await tick();
+    check(!q('.project-menu').hidden&&q('.restore')&&host.shadowRoot.querySelectorAll('.remove').length===1,'removed project remained in menu');
+    q('.restore').click();(await take('restoreProjectFolders')).resolve(true);(await take('fileProjects')).resolve(catalog('/a'));(await folder()).resolve(page([file('latest','/a')],{folder:'/a'}));await tick();
+    check(host.shadowRoot.querySelectorAll('.remove').length===2&&!q('.restore'),'restore did not recover menu');
     side.dataset.hostId='remote';mount();
     check(host.hidden&&launch.disabled&&launch.title,'remote composer offers local insertion');
   }finally{
