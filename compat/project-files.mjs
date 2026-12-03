@@ -3,6 +3,7 @@ import {promisify} from 'node:util';
 import {homedir} from 'node:os';
 import path, {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {chooseWindowsFolder} from './windows-folder-picker.mjs';
 import {lstat, mkdir, opendir, readFile, realpath, rename, rm, stat, writeFile} from 'node:fs/promises';
 
 const run=promisify(execFile);
@@ -25,13 +26,7 @@ async function chooseFolder(){
     const {stdout}=await run('/usr/bin/osascript',['-e','try','-e','return POSIX path of (choose folder with prompt "CodexEnhancer")','-e','on error number -128','-e','return ""','-e','end try']);
     return stdout.replace(/[\r\n]+$/,'');
   }
-  if(process.platform==='win32'){
-    const script=['Add-Type -AssemblyName System.Windows.Forms',
-      '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)',
-      '$d=New-Object System.Windows.Forms.FolderBrowserDialog',
-      'try { if($d.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { [Console]::Write($d.SelectedPath) } } finally { $d.Dispose() }'].join('; ');
-    return (await run('powershell.exe',['-NoProfile','-STA','-Command',script],{windowsHide:true})).stdout;
-  }
+  if(process.platform==='win32')return chooseWindowsFolder();
   throw Error('Folder picker unavailable');
 }
 
