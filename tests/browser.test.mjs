@@ -41,6 +41,31 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
  await verifyComposerDrag(c,evaluate,id,projectB);
  await verifyFilePalette(c,evaluate);
+ // Keep the actual file popover open while the client and OS settings disagree.
+ const palette="document.querySelector('#ce-project-files')";
+ const expectPalette=async mode=>{
+   await until(palette+'.dataset.theme==='+JSON.stringify(mode));
+   const colors=await evaluate(`(()=>{const host=${palette},style=getComputedStyle(host.shadowRoot.querySelector('section'));return [host.hidden,style.colorScheme,style.backgroundColor,document.querySelector('#codex-enhancer-overlay').dataset.theme];})()`);
+   assert.deepEqual(colors,[false,mode,mode==='light'?'rgb(250, 250, 250)':'rgb(37, 38, 41)',mode]);
+ };
+ const system=mode=>c.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:mode}]});
+ await system('dark');
+ await evaluate("document.documentElement.dataset.theme='light';document.querySelector('form').style.background='#222';document.querySelector('[data-ce-project-files]').click()");
+ await expectPalette('light');
+ await evaluate("document.documentElement.dataset.theme='dark'");
+ await expectPalette('dark');
+ await evaluate("document.documentElement.dataset.theme='system'");
+ await system('light');await expectPalette('light');
+ await system('dark');await expectPalette('dark');
+ // Exercise the same manual override control as the context card settings.
+ await evaluate("window.themeControls=document.createElement('div');__ceTransport.options.controls(themeControls);");
+ const preference=mode=>evaluate(`(()=>{const select=themeControls.querySelector('select');select.value=${JSON.stringify(mode)};select.dispatchEvent(new Event('change'));})()`);
+ await preference('light');await expectPalette('light');
+ await evaluate("document.documentElement.dataset.theme='light'");
+ await preference('dark');await expectPalette('dark');
+ await preference('auto');await expectPalette('light');
+ await evaluate(palette+".shadowRoot.querySelector('.close').click();delete window.themeControls;delete document.documentElement.dataset.theme;document.querySelector('form').style.background='#fafafa'");
+ await c.call('Emulation.setEmulatedMedia',{features:[]});
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
  const drawer='document.querySelector("#codex-enhancer-dashboard")?.shadowRoot';
  await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));

@@ -1,4 +1,4 @@
-globalThis.installCodexStripOptions = (strip, overlay, signal) => {
+globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange) => {
   const keys=['speed','tokens','quota','context'];
   const tr=(zh,en,tw=zh)=>{const l=localStorage.getItem('ce-locale');return l==='en'?en:l==='tw'?tw:zh;};
   const name=key=>({speed:tr('速度','Speed'),tokens:tr('Token / 缓存','Token / cache','Token / 快取'),quota:tr('剩余额度','Remaining quota','剩餘額度'),context:tr('上下文','Context','上下文')})[key];
@@ -98,8 +98,8 @@ globalThis.installCodexStripOptions = (strip, overlay, signal) => {
     const make=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
     const row=make('div','');row.className='preference-row';
     const label=make('label',tr('主题','Theme','主題')+' '),select=make('select','');
-    for(const [value,name] of [['auto',tr('跟随客户端','System','跟隨用戶端')],['light',tr('浅色','Light','淺色')],['dark',tr('深色','Dark','深色')]]){const option=make('option',name);option.value=value;option.selected=theme===value;select.append(option);}
-    select.onchange=()=>{theme=select.value;save();fit();};label.append(select);row.append(label);container.append(row);
+    for(const [value,name] of [['auto',tr('跟随客户端','Follow Codex','跟隨用戶端')],['light',tr('浅色','Light','淺色')],['dark',tr('深色','Dark','深色')]]){const option=make('option',name);option.value=value;option.selected=theme===value;select.append(option);}
+    select.onchange=()=>{theme=select.value;save();onThemeChange();fit();};label.append(select);row.append(label);container.append(row);
     const cacheLabel=make('label',tr('缓存显示 ','Cache display ','快取顯示 ')),cache=make('select','');
     for(const [value,label] of [['total',tr('仅总量','Total only','僅總量')],['both',tr('总量和命中率','Total and hit rate','總量與命中率')],['hit',tr('仅命中率','Hit rate only','僅命中率')]]){
       const option=make('option',label);option.value=value;option.selected=value===cacheMode;cache.append(option);
@@ -115,5 +115,5 @@ globalThis.installCodexStripOptions = (strip, overlay, signal) => {
       up.onclick=()=>{const i=order.indexOf(key);if(i>0)[order[i-1],order[i]]=[order[i],order[i-1]];save();fit();container.replaceChildren();controls(container);};line.append(up);container.append(line);
     }
   }
-  return {fit,observe,controls,detach};
+  return {fit,observe,controls,detach,get theme(){return theme;}};
 };

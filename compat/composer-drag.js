@@ -20,6 +20,10 @@ function installComposerDrag(composer, signal, paletteRows) {
   const currentEditor=()=>composer.paletteOwner?.()||composer.editor();
   let preview, drag, highlighted, suppressClick, noticeTimer, notice;
 
+  window.addEventListener('ce-theme',event=>{
+    if(preview)preview.dataset.theme=event.detail;
+  },{signal});
+
   function propsAt(element, find) {
     const key=Object.keys(element).find(name=>name.startsWith('__reactFiber$'));
     for(let node=element[key],depth=0;node&&depth<65;node=node.return,depth++){
@@ -156,7 +160,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     if(!preview){
       preview=document.createElement('div');
       preview.className='ce-drag-file-name';preview.setAttribute('aria-hidden','true');
-      preview.dataset.theme=document.getElementById('codex-enhancer')?.dataset.theme||'light';
+      preview.dataset.theme=globalThis.__ceTransport.theme();
       const icon=document.createElement('span');icon.textContent=drag.data.matchType==='directory'?'▱':'▤';
       const label=document.createElement('span');label.textContent=drag.data.label;
       preview.append(icon,label);document.body.append(preview);

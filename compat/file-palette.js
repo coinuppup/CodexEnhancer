@@ -31,6 +31,9 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   <div class="location"><select></select><button type="button" class="choose">＋</button></div>
   <p class="warning status" role="status" hidden></p><nav><button type="button" class="up">↑</button><span dir="auto"></span></nav>
   <input type="search"><div class="items"></div></section>`;
+  function syncTheme(){host.dataset.theme=transport.theme();}
+  syncTheme();
+  window.addEventListener('ce-theme',syncTheme,{signal});
   document.body.append(host);
   const $=sel=>shadow.querySelector(sel);
   const select=$('select'),input=$('input'),items=$('.items'),up=$('.up'),choose=$('.choose');
@@ -65,7 +68,6 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     host.style.bottom=overlay||useBelow?'auto':Math.max(8,innerHeight-r.top+5)+'px';
     const available=overlay?innerHeight-16:useBelow?below:above;
     host.style.maxHeight=Math.max(0,Math.min(410,available))+'px';
-    host.dataset.theme=document.querySelector('#codex-enhancer')?.dataset.theme||'light';
   }
   function reposition(){if(!layoutFrame)layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;place();});}
   function message(text){
