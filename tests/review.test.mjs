@@ -8,5 +8,18 @@ test('overlapping turns use own output usage and frozen completion snapshots',()
 test('installed configuration never inflates observed context composition',()=>{const s=initial('x');s.last.input_tokens=100;s.weights={User:10,Rules:10};const groups=composition(s,[{estimate:1000000,path:'/unused/SKILL.md'}]);assert.equal(groups.find(x=>x.name==='Rules').tokens,50);assert.equal(groups.reduce((sum,x)=>sum+x.tokens,0),100);assert.ok(!groups.some(x=>x.name.includes('installed')));});
 test('model inventory includes metadata-only threads without inventing usage',()=>{const store=new Store('/tmp/nonexistent-ce-home');store.db={threads:[{id:'missing',title:'Older thread',tokens_used:1234,model:'test',updated_at:1}]};const s=store.snapshot();assert.equal(s.sessions.length,1);assert.equal(s.sessions[0].dataSource,'metadata-only');assert.equal(s.sessions[0].databaseTokens,1234);assert.equal(Object.keys(s.days).length,0);assert.equal(s.coverage.metadataOnly,1);assert.equal(store.detail('missing').requests,0);});
 test('actual UTF-8 split across appends remains intact',async()=>{const root=await mkdtemp(join(tmpdir(),'ce-utf8-'));try{await mkdir(join(root,'sessions'));const path=join(root,'sessions','x.jsonl'),body=Buffer.from(JSON.stringify({type:'session_meta',payload:{id:'测试'}})+'\n'),offset=body.indexOf(Buffer.from('测'))+1;await writeFile(path,body.subarray(0,offset));const store=new Store(root);await store.scan();await appendFile(path,body.subarray(offset));await store.scan();assert.equal(store.sessions()[0].id,'测试');assert.equal(store.sessions()[0].malformed,0);}finally{await rm(root,{recursive:true,force:true});}});
-test('real symlink escape is denied by file bridge',async()=>{const root=await mkdtemp(join(tmpdir(),'ce-link-'));try{await mkdir(join(root,'allowed'));await writeFile(join(root,'outside.txt'),'private');await symlink(join(root,'outside.txt'),join(root,'allowed','link.txt'));await assert.rejects(authorizeFile(join(root,'allowed','link.txt'),[join(root,'allowed')]),/outside/);}finally{await rm(root,{recursive:true,force:true});}});
+test('real directory link escape is denied by file bridge', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ce-link-'));
+  try {
+    const allowed = join(root, 'allowed');
+    const outside = join(root, 'outside');
+    await mkdir(allowed);
+    await mkdir(outside);
+    await writeFile(join(outside, 'private.txt'), 'private');
+    await symlink(outside, join(allowed, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(authorizeFile(join(allowed, 'link', 'private.txt'), [allowed]), /outside/);
+  } finally {
+    await rm(root, {recursive:true, force:true});
+  }
+});
 test('document capabilities are unguessable, read-only and root restricted',async()=>{const root=await mkdtemp(join(tmpdir(),'ce-doc-')),path=join(root,'a.pdf');await writeFile(path,'%PDF-test');const server=createServer({snapshot:()=>({}),detail:()=>null});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;try{await assert.rejects(server.grantDocument(path,[]),/outside/);assert.equal(await authorizeFile(path,[parse(path).root]),await realpath(path));const url=await server.grantDocument(path,[root]);const token=new URLSearchParams(new URL(url).hash.slice(1)).get('document');assert.equal(token.length,48);const res=await fetch(base+'/api/document/'+token);assert.equal(await res.text(),'%PDF-test');assert.equal((await fetch(base+'/api/document/missing')).status,404);assert.equal((await fetch(base+'/reader/')).status,200);assert.equal((await fetch(base+'/vendor/pdfjs/build/pdf.mjs')).status,200);}finally{server.closeAllConnections();await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});}});

@@ -5,6 +5,7 @@ import {localDirectory} from './preferences.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {retireOldHelper} from './sidecar-upgrade.mjs';
+import {requestWindowsHelperStop} from './windows-helper-control.mjs';
 import {validTarget} from './runtime-ui.mjs';
 import {closeWindowsDesktop, windowsDesktop} from './windows.mjs';
 const bundleId='com.openai.codex';
@@ -50,7 +51,10 @@ export async function launch() {
   let state=await health(port);
   if(state && state.service!=='codex-enhancer')throw new Error(`Port ${port} is occupied by a different service`);
   const entry=fileURLToPath(new URL('../sidecars/panel/main.mjs',import.meta.url));
-  state=await retireOldHelper(state,manifest.version,entry,()=>health(port));
+  const restartOptions = process.platform==='win32' && !process.argv.includes('--force-restart')
+    ? {restart:true, requestStop:pid=>requestWindowsHelperStop(localDirectory,port,pid)}
+    : undefined;
+  state=await retireOldHelper(state,manifest.version,entry,()=>health(port),restartOptions);
   if(state&&(state.service!=='codex-enhancer'||state.release!==manifest.version))throw Error('辅助服务端口已被其他进程占用。');
   const cleanEnv=sanitizeLauncherEnv(process.env);
   if(!state) {

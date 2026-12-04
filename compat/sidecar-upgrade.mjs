@@ -28,16 +28,21 @@ async function ownsHelper(pid,entry){
   }catch{return false;}
 }
 
-export async function retireOldHelper(state,release,entry,probe){
-  if(!state||state.release===release)return state;
+export async function retireOldHelper(state, release, entry, probe, {restart=false, requestStop}={}) {
+  if(!state||(!restart&&state.release===release))return state;
   const pid=state.pid;
-  const owned=await ownsHelper(pid,entry);
-  const latest=await probe();
-  if(!latest||latest.service!=='codex-enhancer'||latest.pid!==pid||latest.release===release)return latest;
-  if(!owned)throw Error('检测到另一份或无法确认来源的旧增强服务。请关闭该辅助服务后再次启动。');
-  try{process.kill(pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;}
+  const sameHelper=latest=>latest?.service==='codex-enhancer'&&latest.pid===pid&&(restart||latest.release!==release);
+  const current=await probe();
+  if(!sameHelper(current))return current;
+  if(!await requestStop?.(pid)){
+    const owned=await ownsHelper(pid,entry);
+    const latest=await probe();
+    if(!sameHelper(latest))return latest;
+    if(!owned)throw Error('无法确认旧增强服务来自当前目录。请关闭该服务后再次启动。');
+    try{process.kill(pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;}
+  }
   for(let attempt=0;attempt<100;attempt++){
     await delay(100);const next=await probe();if(!next||next.pid!==pid)return next;
   }
-  throw Error('旧版增强服务仍在退出，请稍后再次启动。');
+  throw Error('旧增强服务仍在退出，请稍后再次启动。');
 }
