@@ -52,6 +52,7 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
       }
       data=true;}
     else if(q.method==='preferences')data=prefs.values;
+    else if(q.method==='ping')data=true;
     else if(q.method==='fileProjects')data=await files.projects(q.args?.thread?store.detail(q.args.thread)?.cwd:null);
     else if(q.method==='projectFolder')data=await files.list(q.args);
     else if(q.method==='chooseProjectFolder')data=await files.choose();
@@ -80,10 +81,50 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
     else throw new Error('Unknown method');
     await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},${JSON.stringify(data??null)},null)`,contextId:e.params.executionContextId});
    }catch(error){if(q?.id)await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},null,${JSON.stringify(error.message)})`,contextId:e.params.executionContextId}).catch(()=>{});}});
-  clients.set(t.id,{c,ws});ws.addEventListener('close',()=>clients.delete(t.id));
-  try{const source=makeSource();await c.call('Runtime.enable');await c.call('Page.enable');await c.call('Runtime.addBinding',{name:BINDING});const registration=await c.call('Page.addScriptToEvaluateOnNewDocument',{source});clients.get(t.id).registration=registration.identifier;const result=await c.call('Runtime.evaluate',{expression:source});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text);}catch(e){ws.close();clients.delete(t.id);throw e;}
+  const client={c,ws,connectedAt:Date.now()};
+  clients.set(t.id,client);
+  ws.addEventListener('close',()=>{if(clients.get(t.id)===client)clients.delete(t.id);});
+  try{const source=makeSource();await c.call('Runtime.enable');await c.call('Page.enable');await c.call('Runtime.addBinding',{name:BINDING});const registration=await c.call('Page.addScriptToEvaluateOnNewDocument',{source});client.registration=registration.identifier;const result=await c.call('Runtime.evaluate',{expression:source});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text);}catch(e){ws.close();clients.delete(t.id);throw e;}
  }
- async function tick(){if(stopped||busy)return;busy=true;try{const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(3000)});const targets=await response.json();for(const t of targets.filter(t=>validTarget(t,port,hostOrigin)))if(!clients.has(t.id))await connect(t);store.cdpStatus=clients.size?'connected':'no eligible page';}catch(e){store.cdpStatus='offline: '+e.message;}finally{busy=false;}}
+ async function disconnect(id,client){
+  clients.delete(id);
+  const {c,ws,registration}=client;
+  if(registration)await c.call('Page.removeScriptToEvaluateOnNewDocument',{identifier:registration}).catch(()=>{});
+  await c.call('Runtime.removeBinding',{name:BINDING}).catch(()=>{});
+  ws.close();c.dispose();
+ }
+ async function check(target){
+  const client=clients.get(target.id);
+  if(client){
+   if(Date.now()-client.connectedAt<3000)return;
+   const {c}=client;
+   try{
+    // A renderer can retain the toolbar while its binding has stopped delivering requests.
+    const expression="globalThis.__ceTransport?.call('ping',{},2000).catch(()=>false) ?? false";
+    const response=await c.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    if(response.result?.value===true)return;
+   }catch{}
+   await disconnect(target.id,client);
+  }
+  if(!stopped)await connect(target);
+ }
+ async function tick(){
+  if(stopped||busy)return;
+  busy=true;
+  try{
+   const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(3000)});
+   const targets=(await response.json()).filter(t=>validTarget(t,port,hostOrigin));
+   const results=await Promise.allSettled(targets.map(check));
+   const connected=results.filter(r=>r.status==='fulfilled').length;
+   store.cdpStatus=connected?'connected':targets.length?'offline: bridge unavailable':'no eligible page';
+  }catch(e){store.cdpStatus='offline: '+e.message;}finally{busy=false;}
+ }
  await tick();const timer=setInterval(tick,3000);
- return async()=>{stopped=true;clearInterval(timer);for(const {c,ws,registration}of clients.values()){await c.call('Runtime.evaluate',{expression:'globalThis.__ceCleanup?.()'}).catch(()=>{});if(registration)await c.call('Page.removeScriptToEvaluateOnNewDocument',{identifier:registration}).catch(()=>{});await c.call('Runtime.removeBinding',{name:BINDING}).catch(()=>{});ws.close();c.dispose();}clients.clear();};
+ return async()=>{
+  stopped=true;clearInterval(timer);
+  await Promise.all([...clients].map(async([id,client])=>{
+   await client.c.call('Runtime.evaluate',{expression:'globalThis.__ceCleanup?.()'}).catch(()=>{});
+   await disconnect(id,client);
+  }));
+ };
 }

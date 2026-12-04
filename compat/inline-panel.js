@@ -45,9 +45,9 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
  }
  let account=null,quotaState='idle',readAt=0,quotaRequest=0;
  async function loadQuota(force=false){
-   if(quotaState==='loading'||(!force&&Date.now()-readAt<60000))return;
+   if(quotaState==='loading'||(!force&&Date.now()-readAt<(quotaState==='error'?15000:60000)))return;
    const request=++quotaRequest;
-   quotaState='loading';readAt=Date.now();render();
+   quotaState='loading';readAt=Date.now();if(tab==='quota'&&!root.hidden)render();
    try{
      const next=await transport.call('quota');
      if(disposed||request!==quotaRequest)return;
@@ -56,7 +56,7 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
      if(disposed||request!==quotaRequest)return;
      account=null;quotaState='error';globalThis.__ceUpdateStrip?.(session,account);
    }
-   render();
+   if(tab==='quota'&&!root.hidden)render();
  }
  const pulse='<svg viewBox="0 0 16 10" aria-hidden="true"><path d="M1 5h3l2-4 3 8 2-4h4"/></svg>';
  function render(){
@@ -76,8 +76,8 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
  async function refresh(){
    if(disposed)return;
    const id=transport.currentId();
-   if(id!==activeId){activeId=id;revision++;busy=false;session=null;account=null;quotaState='idle';readAt=0;quotaRequest++;error='';globalThis.__ceUpdateStrip?.(null);render();}
-   if(tab==='quota'&&!root.hidden)void loadQuota();
+   if(id!==activeId){activeId=id;revision++;busy=false;session=null;error='';globalThis.__ceUpdateStrip?.(null,account);render();}
+   if(id||(tab==='quota'&&!root.hidden))void loadQuota();
    if(busy||!id)return;
    const request=revision;busy=true;
    try{

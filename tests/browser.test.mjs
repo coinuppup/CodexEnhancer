@@ -40,6 +40,11 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
  await mkdir(join(projectB,'experiments'));await writeFile(join(projectB,'experiments','results.csv'),'sample,value\nA,42');await writeFile(join(projectB,'README.md'),'example');
  await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
+ const quotaChip='document.querySelector("#codex-enhancer")?.shadowRoot.querySelector("[data-card=quota]")';
+ await until(quotaChip+'?.textContent.includes("75%")');
+ await evaluate('globalThis.__ceBrokenTransport=globalThis.__ceTransport;globalThis.__ceResolve=()=>{}');
+ await until('globalThis.__ceTransport && globalThis.__ceTransport!==globalThis.__ceBrokenTransport');
+ await until(quotaChip+'?.textContent.includes("75%")');
  await verifyComposerDrag(c,evaluate,id,projectB);
  await verifyFilePalette(c,evaluate);
  // Keep the actual file popover open while the client and OS settings disagree.

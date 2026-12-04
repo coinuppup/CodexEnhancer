@@ -2,7 +2,12 @@
  globalThis.__ceCleanup?.();
  const pending=new Map(),abort=new AbortController();let seq=0,activeCard=null;
  const callPrefix=crypto.getRandomValues(new Uint32Array(2)).join('-')+'-';
- const call=(method,args={})=>new Promise((resolve,reject)=>{const id=callPrefix+(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},method==='chooseProjectFolder'?600000:10000);pending.set(id,{resolve,reject,timer});globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));});
+ const call=(method,args={},timeout=method==='chooseProjectFolder'?600000:10000)=>new Promise((resolve,reject)=>{
+   const id=callPrefix+(++seq),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Sidecar unavailable'));},timeout);
+   pending.set(id,{resolve,reject,timer});
+   try{globalThis.__codexEnhancerCallV1(JSON.stringify({id,method,args}));}
+   catch(error){clearTimeout(timer);pending.delete(id);reject(error);}
+ });
  globalThis.__ceResolve=(id,data,error)=>{const p=pending.get(id);if(!p)return;clearTimeout(p.timer);pending.delete(id);error?p.reject(new Error(error)):p.resolve(data);};
  const host=document.createElement('div');host.id='codex-enhancer';const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');style.textContent=globalThis.__ceAssets.css;shadow.append(style);
  const strip=document.createElement('div');strip.className='strip';strip.textContent='Codex · …';shadow.append(strip);
