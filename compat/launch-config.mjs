@@ -8,6 +8,31 @@ import {retireOldHelper} from './sidecar-upgrade.mjs';
 import {validTarget} from './runtime-ui.mjs';
 import {closeWindowsDesktop, windowsDesktop} from './windows.mjs';
 const bundleId='com.openai.codex';
+const LOOPBACK_NO_PROXY=['127.0.0.1','localhost','::1'];
+const CA_BUNDLE_VARS=['SSL_CERT_FILE','NODE_EXTRA_CA_CERTS','CURL_CA_BUNDLE','REQUESTS_CA_BUNDLE','GRPC_DEFAULT_SSL_ROOTS_FILE_PATH','PIP_CERT','AWS_CA_BUNDLE','GIT_SSL_CAINFO','npm_config_cafile'];
+const PROXY_VARS=['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'];
+export function mergeNoProxy(existing=''){
+  const entries=[], seen=new Set();
+  for(const raw of String(existing||'').split(',').concat(LOOPBACK_NO_PROXY)){
+    const token=raw.trim();
+    if(token&&!seen.has(token)){seen.add(token);entries.push(token);}
+  }
+  return entries.join(',');
+}
+export function sanitizeLauncherEnv(sourceEnv=process.env){
+  const env={...sourceEnv};
+  const hasTransientSandbox=Boolean(env.ANTIGRAVITY_CONVERSATION_ID||env.ANTIGRAVITY_SOURCE_METADATA)||CA_BUNDLE_VARS.some(k=>/proxy_cert_\d+\.pem$/.test(env[k]||''));
+  for(const k of Object.keys(env)){
+    if(k.startsWith('ANTIGRAVITY_'))delete env[k];
+  }
+  for(const k of CA_BUNDLE_VARS){
+    if(/proxy_cert_\d+\.pem$/.test(env[k]||''))delete env[k];
+  }
+  if(hasTransientSandbox){
+    for(const k of PROXY_VARS)delete env[k];
+  }
+  return env;
+}
 function macClientRunning(){
   return execFileSync('/usr/bin/osascript',['-e',`application id "${bundleId}" is running`],{encoding:'utf8'}).trim()==='true';
 }
@@ -27,10 +52,11 @@ export async function launch() {
   const entry=fileURLToPath(new URL('../sidecars/panel/main.mjs',import.meta.url));
   state=await retireOldHelper(state,manifest.version,entry,()=>health(port));
   if(state&&(state.service!=='codex-enhancer'||state.release!==manifest.version))throw Error('辅助服务端口已被其他进程占用。');
+  const cleanEnv=sanitizeLauncherEnv(process.env);
   if(!state) {
     const dir=join(localDirectory,'logs');await mkdir(dir,{recursive:true});
     const log=await open(join(dir,'sidecar.log'),'a',0o600);
-    const child=spawn(process.execPath,['--max-old-space-size=256',entry],{detached:true,stdio:['ignore',log.fd,log.fd],env:process.env});
+    const child=spawn(process.execPath,['--max-old-space-size=256',entry],{detached:true,stdio:['ignore',log.fd,log.fd],env:cleanEnv});
     child.on('error',error=>console.error(error.message));child.unref();await log.close();
     for(let attempt=0;attempt<30;attempt++) {await new Promise(r=>setTimeout(r,200));state=await health(port);if(state?.service==='codex-enhancer'&&state.release===manifest.version)break;}
     if(state?.service!=='codex-enhancer'||state.release!==manifest.version)throw new Error(`Sidecar startup failed; inspect ${dir}/sidecar.log`);
@@ -47,14 +73,15 @@ export async function launch() {
       if(running){throw new Error('ChatGPT has not exited. Close it normally and reopen the Debug launcher.');}
     }
   }
+  const noProxy=mergeNoProxy(cleanEnv.NO_PROXY||cleanEnv.no_proxy);
   const args=['--remote-debugging-address=127.0.0.1',`--remote-debugging-port=${cdpPort}`,`--remote-allow-origins=http://127.0.0.1:${cdpPort}`];
-  if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,'--args',...args]);
+  if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,'--env',`NO_PROXY=${noProxy}`,'--env',`no_proxy=${noProxy}`,'--args',...args],{env:cleanEnv});
   if(process.platform==='win32'){
     const executable = await windowsDesktop();
     if (process.argv.includes('--interactive') && !(await desktopReady(cdpPort))) {
       await closeWindowsDesktop(executable, { force: process.argv.includes('--force-restart') });
     }
-    const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false});
+    const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false,env:{...cleanEnv,NO_PROXY:noProxy,no_proxy:noProxy}});
     await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();
   }
   let reachable=false;

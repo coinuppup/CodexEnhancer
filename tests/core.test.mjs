@@ -12,7 +12,22 @@ test('file bridge rejects outside roots and symlink escape',async()=>{await asse
 test('CDP target allowlist and RPC disposal',async()=>{assert.equal(validTarget({type:'page',url:'https://evil.example',webSocketDebuggerUrl:'ws://127.0.0.1:9229/x'},9229),false);assert.equal(validTarget({type:'page',url:'http://localhost:5173',webSocketDebuggerUrl:'ws://127.0.0.1:9229/x'},9229),false);const ws=new EventTarget();ws.send=()=>{};const c=new Connection(ws,()=>{});const promise=c.call('Runtime.enable');c.dispose();await assert.rejects(promise,/disconnected/);assert.equal(c.pending.size,0);});
 test('all renderer scripts compile; injection has replacement and cleanup lifecycle',async()=>{for(const f of ['../compat/injected.js','../compat/inline-panel.js','../sidecars/panel/app.js']){const text=await readFile(new URL(f,import.meta.url),'utf8');new vm.Script(text);}const source=await readFile(new URL('../compat/injected.js',import.meta.url),'utf8');assert.match(source,/__ceCleanup\?\.\(\)/);assert.match(source,/clearInterval\(timer\)/);assert.match(source,/abort\.abort\(\)/);});
 
-test('desktop launcher never opens an HTTP URL in the default browser',async()=>{const source=await readFile(new URL('../compat/launch-config.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/execFileSync\('\/usr\/bin\/open',\[\s*`http/);assert.match(source,/com\.openai\.codex/);});
+test('desktop launcher never opens an HTTP URL in the default browser',async()=>{const source=await readFile(new URL('../compat/launch-config.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/execFileSync\('\/usr\/bin\/open',\[\s*`http/);assert.match(source,/com\.openai\.codex/);assert.match(source,/NO_PROXY=/);});
+
+test('mergeNoProxy preserves existing entries and deduplicates loopback hosts',async()=>{
+  const {mergeNoProxy,sanitizeLauncherEnv}=await import('../compat/launch-config.mjs');
+  assert.equal(mergeNoProxy(''),'127.0.0.1,localhost,::1');
+  assert.equal(mergeNoProxy('10.0.0.0/8, localhost , internal.corp'),'10.0.0.0/8,localhost,internal.corp,127.0.0.1,::1');
+  const cleaned=sanitizeLauncherEnv({
+    PATH:'/usr/bin',
+    NO_PROXY:'127.0.0.1',
+    HTTP_PROXY:'http://127.0.0.1:63327',
+    HTTPS_PROXY:'http://127.0.0.1:63327',
+    SSL_CERT_FILE:'/var/folders/x/T/proxy_cert_1234.pem',
+    ANTIGRAVITY_CONVERSATION_ID:'abc',
+  });
+  assert.deepEqual(cleaned,{PATH:'/usr/bin',NO_PROXY:'127.0.0.1'});
+});
 
 test('desktop scope admits the composer and an explicitly selected local fixture',()=>{
   const target={type:'page',webSocketDebuggerUrl:'ws://127.0.0.1:9229/page'};
