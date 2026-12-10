@@ -15,7 +15,7 @@ test('all renderer scripts compile; injection has replacement and cleanup lifecy
 test('desktop launcher never opens an HTTP URL in the default browser',async()=>{const source=await readFile(new URL('../compat/launch-config.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/execFileSync\('\/usr\/bin\/open',\[\s*`http/);assert.match(source,/com\.openai\.codex/);assert.match(source,/resolveProxyEnv/);});
 
 test('mergeNoProxy preserves existing entries and deduplicates loopback hosts',async()=>{
-  const {mergeNoProxy,sanitizeLauncherEnv,hasMacSystemProxy,hasMacTunInterface,resolveProxyEnv}=await import('../compat/launch-config.mjs');
+  const {mergeNoProxy,sanitizeLauncherEnv,hasMacSystemProxy,hasMacTunInterface,resolveProxyEnv,chromiumProxyArgs}=await import('../compat/launch-config.mjs');
   assert.equal(mergeNoProxy(''),'127.0.0.1,localhost,::1');
   assert.equal(mergeNoProxy('10.0.0.0/8, localhost , internal.corp'),'10.0.0.0/8,localhost,internal.corp,127.0.0.1,::1');
   const cleaned=sanitizeLauncherEnv({
@@ -33,9 +33,12 @@ test('mergeNoProxy preserves existing entries and deduplicates loopback hosts',a
   assert.equal(hasMacTunInterface('utun0: flags=8051\n\tinet6 fe80::1%utun0'),false);
   const sysOn=await resolveProxyEnv({},{platform:'darwin',scutilRead:()=>'<dictionary> {\n  HTTPSEnable : 1\n}',ifconfigRead:()=>'',probe:async()=>{throw new Error('should not probe');}});
   assert.deepEqual(sysOn,{NO_PROXY:'127.0.0.1,localhost,::1',no_proxy:'127.0.0.1,localhost,::1'});
+  assert.deepEqual(chromiumProxyArgs({},sysOn),[]);
   const fallback=await resolveProxyEnv({},{platform:'darwin',scutilRead:()=>'<dictionary> {\n  HTTPEnable : 0\n}',ifconfigRead:()=>'utun0: flags=8051',probe:async url=>url==='http://127.0.0.1:7897'});
   assert.equal(fallback.HTTPS_PROXY,'http://127.0.0.1:7897');
   assert.equal(fallback.NO_PROXY,'127.0.0.1,localhost,::1');
+  assert.deepEqual(chromiumProxyArgs({},fallback),['--proxy-server=http://127.0.0.1:7897','--proxy-bypass-list=127.0.0.1;localhost;::1;<-loopback>']);
+  assert.deepEqual(chromiumProxyArgs({ALL_PROXY:'socks5h://127.0.0.1:15235',NO_PROXY:'127.0.0.1'},{}),['--proxy-server=socks5://127.0.0.1:15235','--proxy-bypass-list=127.0.0.1;localhost;::1;<-loopback>']);
 });
 
 test('desktop scope admits the composer and an explicitly selected local fixture',()=>{

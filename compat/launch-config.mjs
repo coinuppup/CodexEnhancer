@@ -82,6 +82,18 @@ export async function resolveProxyEnv(cleanEnv,{platform=process.platform,scutil
   }
   return env;
 }
+export function chromiumProxyArgs(cleanEnv={},proxyEnv={}){
+  const effective={...cleanEnv,...proxyEnv};
+  const rawProxy=effective.HTTPS_PROXY||effective.https_proxy||effective.HTTP_PROXY||effective.http_proxy||effective.ALL_PROXY||effective.all_proxy;
+  if(!rawProxy)return [];
+  const proxyServer=String(rawProxy).trim().replace(/^socks5h:\/\//i,'socks5://');
+  const bypassTokens=[];
+  for(const token of [...mergeNoProxy(effective.NO_PROXY||effective.no_proxy).split(','),'<-loopback>']){
+    const clean=token.trim();
+    if(clean&&!bypassTokens.includes(clean))bypassTokens.push(clean);
+  }
+  return [`--proxy-server=${proxyServer}`,`--proxy-bypass-list=${bypassTokens.join(';')}`];
+}
 function macClientRunning(){
   return execFileSync('/usr/bin/osascript',['-e',`application id "${bundleId}" is running`],{encoding:'utf8'}).trim()==='true';
 }
@@ -124,7 +136,7 @@ export async function launch() {
   }
   const proxyEnv=await resolveProxyEnv(cleanEnv);
   const envArgs=Object.entries(proxyEnv).flatMap(([k,v])=>['--env',`${k}=${v}`]);
-  const args=['--remote-debugging-address=127.0.0.1',`--remote-debugging-port=${cdpPort}`,`--remote-allow-origins=http://127.0.0.1:${cdpPort}`];
+  const args=['--remote-debugging-address=127.0.0.1',`--remote-debugging-port=${cdpPort}`,`--remote-allow-origins=http://127.0.0.1:${cdpPort}`,...chromiumProxyArgs(cleanEnv,proxyEnv)];
   if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,...envArgs,'--args',...args],{env:cleanEnv});
   if(process.platform==='win32'){
     const executable = await windowsDesktop();
