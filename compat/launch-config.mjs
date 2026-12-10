@@ -1,6 +1,7 @@
 import manifest from '../package.json' with {type:'json'};
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, open} from 'node:fs/promises';
+import net from 'node:net';
 import {localDirectory} from './preferences.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,6 +12,7 @@ const bundleId='com.openai.codex';
 const LOOPBACK_NO_PROXY=['127.0.0.1','localhost','::1'];
 const CA_BUNDLE_VARS=['SSL_CERT_FILE','NODE_EXTRA_CA_CERTS','CURL_CA_BUNDLE','REQUESTS_CA_BUNDLE','GRPC_DEFAULT_SSL_ROOTS_FILE_PATH','PIP_CERT','AWS_CA_BUNDLE','GIT_SSL_CAINFO','npm_config_cafile'];
 const PROXY_VARS=['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'];
+const FALLBACK_PROXY_CANDIDATES=['http://127.0.0.1:15236','http://127.0.0.1:7897'];
 export function mergeNoProxy(existing=''){
   const entries=[], seen=new Set();
   for(const raw of String(existing||'').split(',').concat(LOOPBACK_NO_PROXY)){
@@ -30,6 +32,53 @@ export function sanitizeLauncherEnv(sourceEnv=process.env){
   }
   if(hasTransientSandbox){
     for(const k of PROXY_VARS)delete env[k];
+  }
+  return env;
+}
+export function hasMacSystemProxy(scutilOutput=''){
+  let depth=0;
+  for(const line of String(scutilOutput).split(/\r?\n/)){
+    if(depth===1&&/^\s*(HTTPEnable|HTTPSEnable|SOCKSEnable|ProxyAutoConfigEnable|ProxyAutoDiscoveryEnable)\s*:\s*1\s*$/.test(line))return true;
+    for(const ch of line){if(ch==='{')depth++;else if(ch==='}')depth--;}
+  }
+  return false;
+}
+export function hasMacTunInterface(ifconfigOutput=''){
+  return /^\s*inet\s+198\.18\./m.test(String(ifconfigOutput));
+}
+function probeHttpConnect(proxyUrl,targetHost='chatgpt.com',timeoutMs=1500){
+  const {hostname,port}=new URL(proxyUrl);
+  return new Promise(resolve=>{
+    const socket=net.createConnection({host:hostname,port:Number(port)});
+    let settled=false, buf='';
+    const done=ok=>{if(!settled){settled=true;socket.destroy();resolve(ok);}};
+    socket.setTimeout(timeoutMs,()=>done(false));
+    socket.on('error',()=>done(false));
+    socket.on('connect',()=>{
+      socket.write(`CONNECT ${targetHost}:443 HTTP/1.1\r\nHost: ${targetHost}:443\r\n\r\n`);
+    });
+    socket.on('data',chunk=>{
+      buf+=chunk.toString('latin1');
+      if(buf.includes('\n'))done(/^HTTP\/1\.[01]\s+200(?:\s|$)/i.test(buf));
+    });
+  });
+}
+export async function resolveProxyEnv(cleanEnv,{platform=process.platform,scutilRead,ifconfigRead,probe=probeHttpConnect}={}){
+  const noProxy=mergeNoProxy(cleanEnv.NO_PROXY||cleanEnv.no_proxy);
+  const env={NO_PROXY:noProxy,no_proxy:noProxy};
+  const hasExplicitProxy=Boolean(cleanEnv.HTTPS_PROXY||cleanEnv.https_proxy||cleanEnv.HTTP_PROXY||cleanEnv.http_proxy||cleanEnv.ALL_PROXY||cleanEnv.all_proxy);
+  if(platform!=='darwin'||hasExplicitProxy)return env;
+  try{
+    const scutilOut=scutilRead?scutilRead():execFileSync('/usr/sbin/scutil',['--proxy'],{encoding:'utf8',timeout:3000});
+    if(hasMacSystemProxy(scutilOut))return env;
+    const ifconfigOut=ifconfigRead?ifconfigRead():execFileSync('/sbin/ifconfig',{encoding:'utf8',timeout:3000});
+    if(hasMacTunInterface(ifconfigOut))return env;
+  }catch{}
+  for(const candidate of FALLBACK_PROXY_CANDIDATES){
+    if(await probe(candidate)){
+      for(const k of PROXY_VARS)env[k]=candidate;
+      return env;
+    }
   }
   return env;
 }
@@ -73,15 +122,16 @@ export async function launch() {
       if(running){throw new Error('ChatGPT has not exited. Close it normally and reopen the Debug launcher.');}
     }
   }
-  const noProxy=mergeNoProxy(cleanEnv.NO_PROXY||cleanEnv.no_proxy);
+  const proxyEnv=await resolveProxyEnv(cleanEnv);
+  const envArgs=Object.entries(proxyEnv).flatMap(([k,v])=>['--env',`${k}=${v}`]);
   const args=['--remote-debugging-address=127.0.0.1',`--remote-debugging-port=${cdpPort}`,`--remote-allow-origins=http://127.0.0.1:${cdpPort}`];
-  if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,'--env',`NO_PROXY=${noProxy}`,'--env',`no_proxy=${noProxy}`,'--args',...args],{env:cleanEnv});
+  if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,...envArgs,'--args',...args],{env:cleanEnv});
   if(process.platform==='win32'){
     const executable = await windowsDesktop();
     if (process.argv.includes('--interactive') && !(await desktopReady(cdpPort))) {
       await closeWindowsDesktop(executable, { force: process.argv.includes('--force-restart') });
     }
-    const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false,env:{...cleanEnv,NO_PROXY:noProxy,no_proxy:noProxy}});
+    const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false,env:{...cleanEnv,...proxyEnv}});
     await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();
   }
   let reachable=false;

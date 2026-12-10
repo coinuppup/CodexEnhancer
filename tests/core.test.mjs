@@ -12,10 +12,10 @@ test('file bridge rejects outside roots and symlink escape',async()=>{await asse
 test('CDP target allowlist and RPC disposal',async()=>{assert.equal(validTarget({type:'page',url:'https://evil.example',webSocketDebuggerUrl:'ws://127.0.0.1:9229/x'},9229),false);assert.equal(validTarget({type:'page',url:'http://localhost:5173',webSocketDebuggerUrl:'ws://127.0.0.1:9229/x'},9229),false);const ws=new EventTarget();ws.send=()=>{};const c=new Connection(ws,()=>{});const promise=c.call('Runtime.enable');c.dispose();await assert.rejects(promise,/disconnected/);assert.equal(c.pending.size,0);});
 test('all renderer scripts compile; injection has replacement and cleanup lifecycle',async()=>{for(const f of ['../compat/injected.js','../compat/inline-panel.js','../sidecars/panel/app.js']){const text=await readFile(new URL(f,import.meta.url),'utf8');new vm.Script(text);}const source=await readFile(new URL('../compat/injected.js',import.meta.url),'utf8');assert.match(source,/__ceCleanup\?\.\(\)/);assert.match(source,/clearInterval\(timer\)/);assert.match(source,/abort\.abort\(\)/);});
 
-test('desktop launcher never opens an HTTP URL in the default browser',async()=>{const source=await readFile(new URL('../compat/launch-config.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/execFileSync\('\/usr\/bin\/open',\[\s*`http/);assert.match(source,/com\.openai\.codex/);assert.match(source,/NO_PROXY=/);});
+test('desktop launcher never opens an HTTP URL in the default browser',async()=>{const source=await readFile(new URL('../compat/launch-config.mjs',import.meta.url),'utf8');assert.doesNotMatch(source,/execFileSync\('\/usr\/bin\/open',\[\s*`http/);assert.match(source,/com\.openai\.codex/);assert.match(source,/resolveProxyEnv/);});
 
 test('mergeNoProxy preserves existing entries and deduplicates loopback hosts',async()=>{
-  const {mergeNoProxy,sanitizeLauncherEnv}=await import('../compat/launch-config.mjs');
+  const {mergeNoProxy,sanitizeLauncherEnv,hasMacSystemProxy,hasMacTunInterface,resolveProxyEnv}=await import('../compat/launch-config.mjs');
   assert.equal(mergeNoProxy(''),'127.0.0.1,localhost,::1');
   assert.equal(mergeNoProxy('10.0.0.0/8, localhost , internal.corp'),'10.0.0.0/8,localhost,internal.corp,127.0.0.1,::1');
   const cleaned=sanitizeLauncherEnv({
@@ -27,6 +27,15 @@ test('mergeNoProxy preserves existing entries and deduplicates loopback hosts',a
     ANTIGRAVITY_CONVERSATION_ID:'abc',
   });
   assert.deepEqual(cleaned,{PATH:'/usr/bin',NO_PROXY:'127.0.0.1'});
+  assert.equal(hasMacSystemProxy('<dictionary> {\n  HTTPEnable : 1\n}'),true);
+  assert.equal(hasMacSystemProxy('<dictionary> {\n  HTTPEnable : 0\n  ExceptionsList : <array> {\n    0 : 127.0.0.1\n  }\n}'),false);
+  assert.equal(hasMacTunInterface('utun7: flags=8051\n\tinet 198.18.0.1 --> 198.18.0.1 netmask 0xffff0000'),true);
+  assert.equal(hasMacTunInterface('utun0: flags=8051\n\tinet6 fe80::1%utun0'),false);
+  const sysOn=await resolveProxyEnv({},{platform:'darwin',scutilRead:()=>'<dictionary> {\n  HTTPSEnable : 1\n}',ifconfigRead:()=>'',probe:async()=>{throw new Error('should not probe');}});
+  assert.deepEqual(sysOn,{NO_PROXY:'127.0.0.1,localhost,::1',no_proxy:'127.0.0.1,localhost,::1'});
+  const fallback=await resolveProxyEnv({},{platform:'darwin',scutilRead:()=>'<dictionary> {\n  HTTPEnable : 0\n}',ifconfigRead:()=>'utun0: flags=8051',probe:async url=>url==='http://127.0.0.1:7897'});
+  assert.equal(fallback.HTTPS_PROXY,'http://127.0.0.1:7897');
+  assert.equal(fallback.NO_PROXY,'127.0.0.1,localhost,::1');
 });
 
 test('desktop scope admits the composer and an explicitly selected local fixture',()=>{
