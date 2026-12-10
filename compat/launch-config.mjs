@@ -135,8 +135,8 @@ export async function launch() {
     await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();
   }
   let reachable=false;
-  const windowsDeadline = Date.now() + 60000;
-  for(let attempt=0;process.platform==='win32'?Date.now()<windowsDeadline:attempt<30;attempt++){
+  const deadline = Date.now() + (process.platform==='win32' ? 60000 : 30000);
+  while(Date.now()<deadline){
     if(await desktopReady(cdpPort)){
       reachable=true;
       const helper=await health(port);
