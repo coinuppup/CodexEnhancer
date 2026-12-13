@@ -28,16 +28,17 @@ async function ownsHelper(pid,entry){
   }catch{return false;}
 }
 
-export async function retireOldHelper(state, release, entry, probe, {restart=false, requestStop}={}) {
-  if(!state||(!restart&&state.release===release))return state;
+export async function retireOldHelper(state,release,entry,probe,build,cdpPort,{restart=false,requestStop}={}) {
+  const current=value=>value.release===release&&(!build||value.build===build&&value.cdpPort===cdpPort);
+  if(!state||(!restart&&current(state)))return state;
   const pid=state.pid;
-  const sameHelper=latest=>latest?.service==='codex-enhancer'&&latest.pid===pid&&(restart||latest.release!==release);
-  const current=await probe();
-  if(!sameHelper(current))return current;
+  const sameHelper=latest=>latest?.service==='codex-enhancer'&&latest.pid===pid&&(restart||!current(latest));
+  const latest=await probe();
+  if(!sameHelper(latest))return latest;
   if(!await requestStop?.(pid)){
     const owned=await ownsHelper(pid,entry);
-    const latest=await probe();
-    if(!sameHelper(latest))return latest;
+    const verified=await probe();
+    if(!sameHelper(verified))return verified;
     if(!owned)throw Error('无法确认旧增强服务来自当前目录。请关闭该服务后再次启动。');
     try{process.kill(pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;}
   }

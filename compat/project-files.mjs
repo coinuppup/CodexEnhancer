@@ -3,8 +3,9 @@ import {promisify} from 'node:util';
 import {homedir} from 'node:os';
 import path, {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {constants} from 'node:fs';
 import {chooseWindowsFolder} from './windows-folder-picker.mjs';
-import {lstat, mkdir, opendir, readFile, realpath, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {access, lstat, mkdir, opendir, readFile, realpath, rename, rm, stat, writeFile} from 'node:fs/promises';
 
 const run=promisify(execFile);
 async function within(root,target){
@@ -90,7 +91,7 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
     mutation=task;return task;
   }
 
-  async function projects(cwd){
+  async function projects(cwd,workspace){
     const revision=++refresh;
     let state={},stateError=null;
     try{
@@ -144,19 +145,37 @@ export function projectFiles({home=process.env.CODEX_HOME||join(homedir(),'.code
       known=new Map(Array.from(unique.values(),p=>[p.root,p]));
       registered=new Map(resolved.filter(p=>original.has(p.root)).map(p=>[p.root,p]));
     }
+    const workspaceRoot=normalizeProjectRoot(workspace);
     const cwdRoot=normalizeProjectRoot(cwd);
-    let active=null;
-    if(cwdRoot&&catalog.length){
+    async function readable(root){
+      if(!root)return false;
+      try{
+        await access(root,constants.R_OK|constants.X_OK);
+        return (await stat(root)).isDirectory();
+      }catch{return false;}
+    }
+    const confirmedWorkspace=await readable(workspaceRoot)?workspaceRoot:null;
+    const start=confirmedWorkspace||cwdRoot;
+    let active=null,hiddenMatch=false;
+    if(start&&unique.size){
       const byPath=new Map(catalog.map(p=>[p.actual,p]));
-      let dir=await physicalPath(cwdRoot);
+      let dir=await physicalPath(start);
       for(;;){
-        active=byPath.get(dir)||unique.get(await directoryKey(dir));
+        const key=await directoryKey(dir);
+        active=byPath.get(dir)||(!hiddenKeys.has(key)?unique.get(key):null);
+        if(hiddenKeys.has(key)){hiddenMatch=true;break;}
         const parent=dirname(dir);
-        if(active||parent===dir)break;
+        if(active||confirmedWorkspace||parent===dir)break;
         dir=parent;
       }
     }
-    return {projects:catalog.map(({root,name})=>({root,name})),current:active?.root||null,stateError,hiddenCount:preferences.hidden.length};
+    let current=active?.root||null;
+    if(!current&&!hiddenMatch&&start&&(confirmedWorkspace||await readable(start))){
+      current=start;browsed.add(start);
+    }
+    // A concurrent catalog refresh may finish before this workspace lookup.
+    if(current&&!known.has(current))browsed.add(current);
+    return {projects:catalog.map(({root,name})=>({root,name})),current,stateError,hiddenCount:preferences.hidden.length};
   }
 
   async function choose(){

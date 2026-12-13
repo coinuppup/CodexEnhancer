@@ -10,11 +10,11 @@ async function exercisePalette(){
   while(originalFocus?.shadowRoot?.activeElement)originalFocus=originalFocus.shadowRoot.activeElement;
   const side=document.createElement('form');
   const id='aaaabbbb-1111-4111-8111-111111111111';
-  side.dataset.threadId=id;
+  side.dataset.threadId=id;side.dataset.appShellFocusArea='side';
   side.style.cssText='position:fixed;left:8px;right:8px;top:88px;bottom:8px;background:Canvas';
   let editor=document.createElement('textarea');editor.dataset.codexComposer='';
   if(innerHeight>500)side.style.top=innerHeight-210+'px';
-  side.append(editor);document.body.append(side);
+  side.append(editor);side.insertAdjacentHTML('beforeend','<div role="toolbar">side toolbar</div>');document.body.append(side);
   const mainAttributes=['data-composer-placement','data-app-shell-focus-area'];
   const previous=mainAttributes.map(name=>main.getAttribute(name));
   const primaryMarker=primary.getAttribute('data-codex-composer');
@@ -24,9 +24,10 @@ async function exercisePalette(){
     view:{state:{doc:{},selection:{head:2,to:2}},focus:()=>editor.focus(),hasFocus:()=>document.activeElement===editor},
     insertAtMention:data=>inserted.push(data)
   }}};
-  const host=document.querySelector('#ce-project-files'),q=s=>host.shadowRoot.querySelector(s);
-  const launch=document.querySelector('[data-ce-project-files]');
-  const mount=()=>globalThis.__ceFilePaletteMount(codexComposer.editor());
+  const mount=()=>globalThis.__ceReconcile();
+  mount();
+  const host=document.querySelector('[data-ce-file-palette]:not([id]),[data-ce-file-palette][id=""]'),q=s=>host.shadowRoot.querySelector(s);
+  const launch=side.querySelector('[data-ce-project-files]');
   const input=value=>{q('input').value=value;q('input').dispatchEvent(new Event('input'));};
   const pending={fileProjects:[],projectFolder:[],chooseProjectFolder:[],parentProjectFolder:[],removeProjectFolder:[],restoreProjectFolders:[]};
   const transport=globalThis.__ceTransport,original=transport.call;
@@ -45,6 +46,8 @@ async function exercisePalette(){
   try{
     editor.focus();mount();launch.click();
     const initial=await take('fileProjects');
+    check(initial.args.thread===id,'side panel requested the wrong workspace');
+    check(document.querySelectorAll('[data-ce-strip]').length===2&&main.querySelector('[data-ce-project-files]'),'one visible pane displaced the other');
     q('.close').click();launch.click();await tick();
     check(!pending.fileProjects.length,'reopening during catalog load issued a duplicate request');
     input('needle');q('.choose').click();
@@ -79,7 +82,7 @@ async function exercisePalette(){
     const blocked=[...q('.items').querySelectorAll('.entry:disabled')];
     check(blocked.length===2&&blocked.every(row=>!row.hasAttribute('data-reference')&&row.querySelector('small')?.textContent),'control character rows missing explanation');
     q('[data-file]').click();
-    check(inserted.length===1&&inserted[0].label===special&&inserted[0].path==='/b/'+special,'secondary composer or POSIX name lost');
+    check(inserted.length===1&&inserted[0].label==='/b/'+special&&inserted[0].path==='/b/'+special,'secondary composer or POSIX name lost');
 
     const controlBounds=q('.close').getBoundingClientRect(),panelBounds=host.getBoundingClientRect();
     check(panelBounds.top>=0&&panelBounds.bottom<=innerHeight&&controlBounds.top>=0,'short viewport clips palette controls');
@@ -109,9 +112,9 @@ async function exercisePalette(){
       check(docs.nextElementSibling.querySelectorAll('[data-file]').length===102,'reopen lost loaded child pages');
       check(!pending.fileProjects.length&&!pending.projectFolder.length,'cached reopen performed filesystem reads');
     }
-    q('.close').click();globalThis.__ceFilePaletteMount(null);
+    q('.close').click();editor.hidden=true;mount();
     const replacement=editor.cloneNode();replacement.__reactFiber$fixture=editor.__reactFiber$fixture;
-    editor.replaceWith(replacement);editor=replacement;editor.focus();mount();launch.click();await frame();
+    editor.replaceWith(replacement);editor=replacement;editor.hidden=false;editor.focus();mount();launch.click();await frame();
     check(q('.items').firstElementChild===first&&!deep.nextElementSibling.hidden,'same-thread editor remount cleared cached tree');
     deep.nextElementSibling.querySelector('[data-file]').click();check(inserted.at(-1).path==='/b/docs/deep/entry-0','cached file reference failed after editor remount');
     docs.click();check(docs.nextElementSibling.hidden&&!other.nextElementSibling.hidden,'collapse hid a sibling');

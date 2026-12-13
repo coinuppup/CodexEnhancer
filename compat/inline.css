@@ -34,6 +34,6 @@
 :host([data-theme=dark]:not([data-preferred-theme=light])) .strip [data-card],
 :host([data-preferred-theme=dark]) .strip [data-card]{color:color-mix(in srgb,var(--chip-color,var(--fg)) 48%,var(--fg))}
 
-:host(#codex-enhancer[data-no-room]){display:none}
-:host(#codex-enhancer){display:flex;flex:0 0 auto;align-items:center;min-width:0;width:max-content}
+:host([data-ce-strip][data-no-room]){display:none}
+:host([data-ce-strip]){display:flex;flex:0 0 auto;align-items:center;min-width:0;width:max-content}
 .strip[data-density=single] :is([data-toggle],[data-card]:not([data-card=context])){display:none}

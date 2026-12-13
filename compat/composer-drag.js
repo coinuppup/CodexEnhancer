@@ -17,7 +17,6 @@ function installComposerDrag(composer, signal, paletteRows) {
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const marked = 'ce-composer-drag-target';
   const options = {capture:true, signal};
-  const currentEditor=()=>composer.paletteOwner?.()||composer.editor();
   let preview, drag, highlighted, suppressClick, noticeTimer, notice;
 
   window.addEventListener('ce-theme',event=>{
@@ -32,7 +31,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     }
   }
   function rootOf(editor) {
-    return editor?.closest('[data-codex-composer-root],form')||editor;
+    return composer.root(editor);
   }
   function controllerOf(editor) {
     const root=rootOf(editor);
@@ -40,7 +39,7 @@ function installComposerDrag(composer, signal, paletteRows) {
       if(!el.getClientRects().length)continue;
       const result=propsAt(el,p=>p.viewProps?.editor?.composerController||p.composerController||
         p.composerInput?.props?.children?.props?.composerController);
-      if(result&&result.view&&!result.view.isDestroyed)return result;
+      if(result?.view&&!result.view.isDestroyed&&(!result.view.dom||root.contains(result.view.dom)))return result;
     }
   }
   function fileDescriptor(id) {
@@ -90,7 +89,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     const paletteRow=event.composedPath().find(el=>paletteRows.has(el));
     if(paletteRow){
       const entry=paletteRows.get(paletteRow);
-      if(entry.editor!==currentEditor()||entry.thread!==composer.thread(entry.editor))return;
+      if(!composer.editors().includes(entry.editor)||entry.thread!==composer.thread(entry.editor))return;
       const data=pathReference(entry.path,entry.matchType);
       if(data)return {node:paletteRow,data,palette:paletteRow.getRootNode().host};
     }
@@ -131,24 +130,29 @@ function installComposerDrag(composer, signal, paletteRows) {
     return {node:row,data:{kind:'thread',id,title}};
   }
   function targetAt(event) {
-    const editor=currentEditor(),root=rootOf(editor);
     const hit=document.elementFromPoint(event.clientX,event.clientY);
-    if(!editor||!hit||editor.closest('[inert],[aria-disabled=true]')||
-       editor.matches(':disabled,[readonly],[contenteditable=false]'))return;
-    if(!root.contains(hit)){
-      // The native tab sorter covers the window and captures the pointer on
-      // <html>. During that gesture the composer can disappear from hit tests.
+    if(!hit)return;
+    const editors=composer.editors();
+    let editor=editors.filter(input=>rootOf(input).contains(hit))
+      .reduce((inner,input)=>!inner||rootOf(inner).contains(rootOf(input))?input:inner,null);
+    if(!editor){
+      // The native tab sorter can cover both composers while it captures the pointer.
       if(!drag?.tab||!drag.moved||event.target!==document.documentElement||
          hit.closest('dialog,[role=dialog],[aria-modal=true]')||document.querySelector('dialog[open],[aria-modal=true]'))return;
       const grabbing=getComputedStyle(hit).cursor==='grabbing';
       if(grabbing)drag.shellCover=hit;
-      const captured=grabbing||event.type==='pointerup'&&highlighted===root&&drag.shellCover&&
-        (hit===drag.shellCover||hit===document.body||hit===document.documentElement);
-      const r=root.getBoundingClientRect();
-      if(!captured||event.clientX<r.left||event.clientX>=r.right||event.clientY<r.top||event.clientY>=r.bottom)return;
+      const matches=editors.filter(input=>{
+        const root=rootOf(input),r=root.getBoundingClientRect();
+        const captured=grabbing||event.type==='pointerup'&&highlighted===root&&drag.shellCover&&
+          (hit===drag.shellCover||hit===document.body||hit===document.documentElement);
+        return captured&&event.clientX>=r.left&&event.clientX<r.right&&event.clientY>=r.top&&event.clientY<r.bottom;
+      });
+      if(matches.length!==1)return;
+      editor=matches[0];
     }
+    if(editor.closest('[inert],[aria-disabled=true]')||editor.matches(':disabled,[readonly],[contenteditable=false]'))return;
     const id=composer.thread(editor);
-    return isLocalFileComposer(editor,id)?{editor,root,id}:undefined;
+    return isLocalFileComposer(editor,id)?{editor,root:rootOf(editor),id}:undefined;
   }
   function highlight(root) {
     if(highlighted===root)return;
@@ -204,45 +208,73 @@ function installComposerDrag(composer, signal, paletteRows) {
     return remember(editor,ctl,true);
   }
   document.addEventListener('focusout',event=>{
-    const current=currentEditor();
-    const editor=current?.contains(event.target)?current:event.target.closest?.('[data-codex-composer],#prompt-textarea,.ProseMirror,form textarea,form [contenteditable=true]');
+    const editor=composer.editors().find(input=>input.contains(event.target));
     if(editor)remember(editor,controllerOf(editor),true);
   },options);
+  function insertPathText(editor,ctl,path,pos){
+    const text=path+' ';
+    const {view}=ctl||{};
+    const tr=view?.state?.tr;
+    if(tr&&typeof view.dispatch==='function'){
+      view.dispatch(tr.insertText(text,pos,pos).scrollIntoView());
+      view.focus();
+      return true;
+    }
+    if(editor instanceof HTMLTextAreaElement){
+      const at=editor.selectionEnd;
+      editor.focus();
+      editor.setRangeText(text,at,at,'end');
+      editor.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
+      return true;
+    }
+    if(!editor.isContentEditable)return false;
+    editor.focus();
+    const selection=document.getSelection();
+    if(!editor.contains(selection?.focusNode)){
+      selection?.selectAllChildren(editor);selection?.collapseToEnd();
+    }
+    return document.execCommand('insertText',false,text);
+  }
   function addReference(destination,data,caret){
     const {editor,id}=destination;
-    if(signal.aborted||editor!==currentEditor()||id!==composer.thread(editor))return;
+    if(signal.aborted||!composer.editors().includes(editor)||id!==composer.thread(editor)||!isLocalFileComposer(editor,id))return;
     if(data.kind==='thread'&&data.id===id)return;
     const ctl=controllerOf(editor),selection=ctl?.view?.state?.selection;
-    if(!selection||ctl.view.editable===false)return report(editor);
-    const pos=caret?.doc===ctl.view.state.doc?caret.pos:selection.head??selection.to;
+    if(ctl?.view.editable===false)return report(editor);
+    const pos=caret?.doc===ctl?.view.state.doc&&caret?caret.pos:selection?.head??selection?.to;
     const range={range:{from:pos,to:pos}};
     try{
-      if(data.kind==='path'&&typeof ctl.insertAtMention==='function'){
-        ctl.insertAtMention({path:data.path,fsPath:data.fsPath,label:data.label,matchType:data.matchType},range);
-      }else if(data.kind==='thread'&&typeof ctl.insertAgentMention==='function'&&typeof ctl.getMentionedThreadReferences==='function'){
+      if(data.kind==='path'){
+        if(selection&&typeof ctl.insertAtMention==='function'){
+          ctl.insertAtMention({path:data.path,fsPath:data.fsPath,label:data.path,matchType:data.matchType},range);
+        }else if(!insertPathText(editor,ctl,data.path,pos))return report(editor);
+      }else if(selection&&typeof ctl.insertAgentMention==='function'&&typeof ctl.getMentionedThreadReferences==='function'){
         if(ctl.getMentionedThreadReferences().some(r=>r.threadId===data.id&&(r.hostId??'local')==='local'))return;
         ctl.insertAgentMention({name:data.title,displayName:data.title,path:'thread://'+data.id+'?hostId=local'},range);
       }else return report(editor);
-      ctl.view.focus();remember(editor,ctl);
+      if(ctl){ctl.view.focus();remember(editor,ctl);}
     }catch{report(editor);}
   }
   function finish(event){
     const current=drag,dest=targetAt(event);
     clear();
-    if(!current||!dest||dest.editor!==current.editor||dest.id!==current.id)return;
+    const draft=dest&&current?.drafts.get(dest.editor);
+    if(!draft||dest.id!==draft.id)return;
     if(current.palette&&(current.palette.hidden||!current.node.isConnected||paletteRows.get(current.node)?.path!==current.data.path))return;
     if(current.data.kind==='thread'){
-      queueMicrotask(()=>addReference(dest,current.data,current.caret));
-    }else addReference(dest,current.data,current.caret);
+      queueMicrotask(()=>addReference(dest,current.data,draft.caret));
+    }else addReference(dest,current.data,draft.caret);
   }
   function moved(e){return Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>=8;}
   document.addEventListener('pointerdown',e=>{
     clear();suppressClick=null;
     if(!e.isTrusted||e.button!==0||e.isPrimary===false||e.pointerType==='touch')return;
-    const item=source(e),editor=currentEditor();
-    if(item&&editor){
-      const caret=insertionPoint(editor,controllerOf(editor));
-      drag={...item,editor,id:composer.thread(editor),caret,pointer:e.pointerId,x:e.clientX,y:e.clientY};
+    const item=source(e);
+    if(item){
+      const drafts=new Map(composer.editors().map(editor=>[editor,{
+        id:composer.thread(editor),caret:insertionPoint(editor,controllerOf(editor))
+      }]));
+      drag={...item,drafts,pointer:e.pointerId,x:e.clientX,y:e.clientY};
     }
   },options);
   document.addEventListener('pointermove',e=>{
@@ -263,23 +295,38 @@ function installComposerDrag(composer, signal, paletteRows) {
     }
     else clear();
   },options);
-  const nativeFile=e=>{
-    const types=Array.from(e.dataTransfer?.types||[]);
-    return types.includes('Files')||(types.includes('application/x-codex-workspace-file')&&
-      drag?.node?.getRootNode().host?.localName!=='file-tree-container');
-  };
+  function nativePaths(event){
+    const getPath=globalThis.electronBridge?.getPathForFile;
+    if(!event.isTrusted||!getPath)return [];
+    const files=Array.from(event.dataTransfer?.files||[]);
+    const items=Array.from(event.dataTransfer?.items||[]).filter(item=>item.kind==='file');
+    try{
+      const paths=files.map((file,i)=>pathReference(getPath(file),
+        items[i]?.webkitGetAsEntry?.()?.isDirectory?'directory':'file'));
+      return paths.every(Boolean)?paths:[];
+    }catch{return [];}
+  }
   document.addEventListener('dragover',e=>{
-    if(!drag?.html||nativeFile(e))return;
+    const native=e.isTrusted&&e.dataTransfer?.types.includes('Files')&&globalThis.electronBridge?.getPathForFile;
+    if(!drag?.html&&!native)return;
     const dest=targetAt(e);highlight(dest?.root);
     if(dest)e.preventDefault();
   },options);
   document.addEventListener('drop',e=>{
-    if(!drag?.html)return;
-    if(nativeFile(e)||!targetAt(e)){clear();return;}
-    // We own this internal drop. In particular, keep a text/plain fallback
-    // on its DataTransfer out of the native contenteditable.
+    const dest=targetAt(e);
+    const paths=dest&&nativePaths(e);
+    if(paths?.length&&!drag?.html){
+      e.preventDefault();e.stopImmediatePropagation();clear();
+      const caret=insertionPoint(dest.editor,controllerOf(dest.editor));
+      for(const [index,path] of paths.entries())addReference(dest,path,index===0?caret:undefined);
+      return;
+    }
+    if(!drag?.html)return clear();
+    if(!dest)return clear();
+    // Keep the host's plain-text drag fallback out of the draft we own.
     e.preventDefault();e.stopImmediatePropagation();finish(e);
   },options);
+  document.addEventListener('dragleave',e=>{if(!e.relatedTarget)highlight(null);},options);
   document.addEventListener('click',e=>{
     if(e.detail>0&&suppressClick&&e.composedPath().includes(suppressClick)){
       suppressClick=null;
@@ -300,8 +347,8 @@ function installComposerDrag(composer, signal, paletteRows) {
   `;
   document.head.append(style);
   signal.addEventListener('abort',()=>{clear();clearTimeout(noticeTimer);notice?.remove();style.remove();},{once:true});
-  return path=>{
-    const editor=currentEditor(),data=pathReference(path);
+  return (editor,path)=>{
+    const data=pathReference(path);
     const id=editor&&composer.thread(editor);
     if(editor&&data&&isLocalFileComposer(editor,id))addReference({editor,id},data,insertionPoint(editor,controllerOf(editor)));
   };

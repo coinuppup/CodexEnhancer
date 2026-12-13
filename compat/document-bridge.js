@@ -33,6 +33,6 @@
   picker.addEventListener('cancel',()=>{pendingPage=1;},{signal:abort.signal});
   const fileRows=new WeakMap();
   const insertFile=installComposerDrag(globalThis.codexComposer,abort.signal,fileRows);
-  installFilePalette(globalThis.codexComposer,transport,abort.signal,fileRows,insertFile);
-  globalThis.__ceDocumentCleanup=()=>{abort.abort();closeDashboard();dialog?.remove();picker.remove();delete globalThis.__ceDroppedFiles;delete transport.openDashboard;delete globalThis.__ceDocumentCleanup;};
+  globalThis.__ceCreateFilePalette=(local,signal)=>installFilePalette(globalThis.codexComposer,local,signal,fileRows,insertFile);
+  globalThis.__ceDocumentCleanup=()=>{abort.abort();closeDashboard();dialog?.remove();picker.remove();delete globalThis.__ceDroppedFiles;delete transport.openDashboard;delete globalThis.__ceCreateFilePalette;delete globalThis.__ceDocumentCleanup;};
 })();
