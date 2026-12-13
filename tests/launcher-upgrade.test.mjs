@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {mountStage} from '../compat/launch-config.mjs';
 import {matchesHelper,retireOldHelper} from '../compat/sidecar-upgrade.mjs';
 
 test('launcher recognizes only its Node sidecar entry including spaces',()=>{
@@ -28,8 +29,18 @@ test('upgrade retires the exact previous helper and preserves an unrelated Node 
   let current=old;void exited.then(()=>{current=null;});
   assert.equal(await retireOldHelper(old,'old',entry,async()=>current),old);
   await assert.rejects(retireOldHelper(old,'new',join(dir,'other','main.mjs'),async()=>current),/旧增强服务/);
-  assert.equal(await retireOldHelper(old,'new',entry,async()=>current),null);
+  assert.equal(await retireOldHelper(old,'old',entry,async()=>current,'updated build',9229),null);
   await exited;
   const replacement={...old,pid:child.pid+1,release:'new'};
   assert.equal(await retireOldHelper(old,'new',entry,async()=>replacement),replacement);
+});
+
+test('launcher reports a mount only after the visible composers confirm it',()=>{
+  const targets=[{id:'composer'}],health=(visible,mounted)=>({cdp:'connected',mount:{ready:1,visible,mounted}});
+  assert.equal(mountStage(null,null),'endpoint');
+  assert.equal(mountStage([],null),'page');
+  assert.equal(mountStage(targets,{cdp:'connected'}),'bridge');
+  assert.equal(mountStage(targets,health(0,0)),'waiting');
+  assert.equal(mountStage(targets,health(2,1)),'composer');
+  assert.equal(mountStage(targets,health(2,2)),'mounted');
 });

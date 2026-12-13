@@ -10,10 +10,10 @@ globalThis.installCodexDashboardDrawer = transport => {
   function onKey(event) {
     if (event.key==='Escape' && !document.querySelector('#ce-document-reader')) close();
   }
-  transport.openDashboard = (initialView="Session") => {
+  transport.openDashboard = (initialView="Session",currentId=transport.currentId) => {
     if(host)close();
     transport.close();
-    previousFocus=document.querySelector('#codex-enhancer')?.shadowRoot?.activeElement||document.activeElement;
+    previousFocus=document.activeElement?.shadowRoot?.activeElement||document.activeElement;
     host=document.createElement('aside');host.id='codex-enhancer-dashboard';
     host.setAttribute('aria-label','Codex Dashboard');
     const shadow=host.attachShadow({mode:'open'}),style=document.createElement('style');
@@ -22,7 +22,7 @@ globalThis.installCodexDashboardDrawer = transport => {
       '#app{height:100%;overflow:auto;padding:16px;overscroll-behavior:contain}.embedded-dashboard .grid{grid-template-columns:minmax(0,1fr)}';
     const main=document.createElement('section');main.id='app';main.tabIndex=-1;
     shadow.append(style,main);document.body.append(host);
-    dispose=globalThis.__cePanelBoot(main,{...transport,close,initialView});main.focus({preventScroll:true});
+    dispose=globalThis.__cePanelBoot(main,{...transport,close,initialView,currentId});main.focus({preventScroll:true});
     document.addEventListener('keydown',onKey);
   };
   return ()=>{close();delete transport.openDashboard;};

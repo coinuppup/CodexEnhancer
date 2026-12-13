@@ -64,8 +64,8 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
   async function mouse(type, position, buttons) {
     await c.call('Input.dispatchMouseEvent',{type,...position,button:'left',buttons});
   }
-  async function drag(selector, {cancel=false, outside=false, beforeRelease}={}) {
-    const from = await center(selector), to = outside ? {x:600,y:400} : await center('textarea');
+  async function drag(selector, {cancel=false, outside=false, destination='textarea', beforeRelease}={}) {
+    const from = await center(selector), to = outside ? {x:600,y:400} : await center(destination);
     await mouse('mouseMoved',from,0);
     await mouse('mousePressed',from,1);
     await mouse('mouseMoved',to,1);
@@ -83,7 +83,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     })});
     assert.equal(await evaluate('window.fixtureImmediateCount'),1);
     const [first] = await evaluate('fixtureDragNodes');
-    assert.deepEqual(first,{type:{name:'atMention'},attrs:{fsPath:filePath,path:filePath,label:'100%20.txt',matchType:'file'},range:{from:2,to:2}});
+    assert.deepEqual(first,{type:{name:'atMention'},attrs:{fsPath:filePath,path:filePath,label:filePath,matchType:'file'},range:{from:2,to:2}});
     await drag(file);
     assert.deepEqual(await evaluate('fixtureDragNodes[1].range'),{from:3,to:3});
     await drag(row);
@@ -187,7 +187,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await evaluate(panel+".querySelector('[data-dir]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await waitFor(panel+".querySelector('nav span').title.endsWith('/docs')");
     await drag('panel:.up');
-    assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:otherProject,fsPath:otherProject,label:'Other project',matchType:'directory'});
+    assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:otherProject,fsPath:otherProject,label:otherProject,matchType:'directory'});
     await drag('panel:nav span');
     assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),directory);
     await drag('panel:[data-file]');
@@ -198,8 +198,39 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     const posixName='a\\b\\';
     await inPage(name=>{document.querySelector('#message-file').dataset.promptLinkHref='/work/'+name;},posixName);
     await drag('#message-file');
-    assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:'/work/'+posixName,fsPath:'/work/'+posixName,label:posixName,matchType:'file'});
+    assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:'/work/'+posixName,fsPath:'/work/'+posixName,label:'/work/'+posixName,matchType:'file'});
     assert.equal(await evaluate("document.querySelector('textarea').value"),'keep this draft');
+    await inPage(id=>{
+      const main=document.querySelector('form');
+      main.dataset.appShellFocusArea='main';
+      main.querySelector('textarea').dataset.codexComposer='';
+      const side=document.createElement('form');side.id='fixture-side-drag';
+      side.dataset.threadId=id;side.dataset.appShellFocusArea='side';
+      side.style.cssText='position:fixed;top:110px;right:30px;width:300px;background:white';
+      side.innerHTML='<textarea data-codex-composer></textarea><div role="toolbar">Side</div>';
+      document.body.append(side);
+      main.querySelector('textarea').focus();
+    },otherId);
+    await inPage(()=>{
+      document.querySelector('#message-file').dataset.promptLinkHref='/工作区/项目 B/same.md';
+    });
+    await drag('#message-file',{destination:'#fixture-side-drag textarea'});
+    assert.equal(await evaluate("document.querySelector('#fixture-side-drag textarea').value"),'/工作区/项目 B/same.md ');
+    const nativeFile=otherProject+'/README.md';
+    await inPage(path=>{
+      window.electronBridge={getPathForFile:file=>file.name==='README.md'?path:null};
+    },nativeFile);
+    const destination=await center('#fixture-side-drag textarea');
+    const transfer={items:[],files:[nativeFile],dragOperationsMask:1};
+    for(const type of ['dragEnter','dragOver','drop']){
+      await c.call('Input.dispatchDragEvent',{type,...destination,data:transfer});
+    }
+    assert.equal(await evaluate("document.querySelector('#fixture-side-drag textarea').value"),
+      '/工作区/项目 B/same.md '+nativeFile+' ');
+    await evaluate('delete window.electronBridge;');
+
+    assert.equal(await evaluate("document.querySelector('form textarea').value"),'keep this draft');
+
     assert.equal(await inPage(() => {
       const transfer = new DataTransfer();
       transfer.items.add(new File(['ok'],'native.txt'));
@@ -210,6 +241,9 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await inPage(() => {
       const editor = document.querySelector('textarea');
       editor.value='';delete editor.__reactFiber$fixture;
+      delete editor.dataset.codexComposer;delete editor.closest('form').dataset.appShellFocusArea;
+      document.querySelector('#fixture-side-drag')?.remove();delete window.electronBridge;
+      globalThis.__ceReconcile();
       document.querySelector('#message-file')?.remove();
       document.querySelector('#drag-controls').remove();delete window.fixtureDragNodes;
     });

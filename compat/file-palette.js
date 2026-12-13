@@ -8,7 +8,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   launch.type='button';launch.dataset.ceProjectFiles='';launch.setAttribute('aria-haspopup','dialog');
   launch.style.cssText='display:flex;align-items:center;gap:5px;margin:0 0 3px 6px;padding:3px 6px;border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer;font:12px/17px system-ui;width:max-content';
   launch.innerHTML=folder+'<span></span>';launch.firstElementChild.style.cssText='width:15px;height:15px';
-  const host=document.createElement('div');host.id='ce-project-files';host.hidden=true;
+  const host=document.createElement('div');host.dataset.ceFilePalette='';host.hidden=true;
   host.style.cssText='position:fixed;z-index:2147483004;width:min(350px,calc(100vw - 16px))';
   const shadow=host.attachShadow({mode:'open'});
   shadow.innerHTML=`<style>
@@ -36,7 +36,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   const $=sel=>shadow.querySelector(sel);
   const picker=$('.project-picker'),menu=$('.project-menu'),input=$('input'),items=$('.items'),up=$('.up'),choose=$('.choose');
   const warning=$('.warning'),crumb=$('nav span'),back=$('.back'),forward=$('.forward');
-  let active,thread,root='',manualRoot='',parts=[],catalog=[],hiddenCount=0,parentPath=null;
+  let active,thread,workspace,root='',manualRoot='',parts=[],catalog=[],hiddenCount=0,parentPath=null;
   let opening=0,catalogRequest=0,folderRequest=0,catalogReady=false,catalogLoading=false,rootNode;
   let filterTimer,layoutFrame,scrollFrame,history=[],historyIndex=-1,navigationRequest=0;
   let savedScroll={items:0,section:0};
@@ -119,8 +119,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     const r=active.getBoundingClientRect();
     if(r.width&&r.height&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth&&getComputedStyle(active).visibility==='visible')return active;
   }
-  composer.paletteOwner=paletteOwner;
-  function ownsDraft(){return active&&(paletteOwner()||composer.editor())===active&&composer.thread(active)===thread&&isLocalFileComposer(active,thread);}
+  function ownsDraft(){return active&&composer.editors().includes(active)&&composer.thread(active)===thread&&isLocalFileComposer(active,thread);}
   function remember(){
     if(!root)return;
     const location=currentLocation();
@@ -147,7 +146,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
       button.onclick=()=>{children.hidden=!children.hidden;button.setAttribute('aria-expanded',String(!children.hidden));if(!children.hidden&&!child.loaded&&!child.loading)void loadNode(child);};
       button.ondblclick=event=>{event.preventDefault();navigate({root,parts:child.parts});};
       if(!blocked)button.title+='\n'+tr('单击展开/收起，双击在此目录浏览；拖动引用','Click to expand/collapse, double-click to browse here; drag to reference','點選展開/收合，連按兩下在此瀏覽；拖曳引用');
-    }else if(entry.type==='file'&&!blocked){button.dataset.file='';button.dataset.reference='';fileRows.set(button,{path:entry.path,matchType:'file',editor:active,thread});button.onclick=()=>{if(ownsDraft())insertFile(entry.path);};}
+    }else if(entry.type==='file'&&!blocked){button.dataset.file='';button.dataset.reference='';fileRows.set(button,{path:entry.path,matchType:'file',editor:active,thread});button.onclick=()=>{if(ownsDraft())insertFile(active,entry.path);};}
     else button.disabled=true;
     return branch;
   }
@@ -202,7 +201,7 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     clearCatalog();const seq=catalogRequest;catalogLoading=true;
     status(items,tr('正在读取…','Loading…','正在讀取…'));
     try{
-      const data=await transport.call('fileProjects',{thread});if(seq!==catalogRequest)return;
+      const data=await transport.call('fileProjects',{thread,workspace});if(seq!==catalogRequest)return;
       catalog=data.projects;hiddenCount=data.hiddenCount||0;
       if(data.stateError){warning.textContent=tr('部分项目来源无法读取。可选用已列出的项目或选择其他文件夹。','Some project sources could not be read. Use a listed project or choose another folder.','部分專案來源無法讀取。可選用已列出的專案或選擇其他資料夾。');warning.hidden=false;}
       if(removed&&root===removed){root='';manualRoot='';parts=[];input.value='';}
@@ -215,10 +214,12 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   }
   launch.onclick=()=>{
     if(!host.hidden){close(true);return;}if(!ownsDraft())return;
+    window.dispatchEvent(new CustomEvent('ce-file-palette-open',{detail:host}));
     host.hidden=false;launch.setAttribute('aria-expanded','true');place();input.focus({preventScroll:true});
     if(catalogReady){if(rootNode)resumeNode(rootNode);else void listing();restoreScroll();}
     else if(!catalogLoading)void projects();
   };
+  window.addEventListener('ce-file-palette-open',e=>{if(e.detail!==host&&!host.hidden)close();},{signal});
   $('.close').onclick=()=>close(true);
   $('.refresh').onclick=()=>{void projects();};
   picker.onclick=()=>{buildMenu();setMenu(menu.hidden);};
@@ -242,20 +243,24 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
   document.addEventListener('pointerdown',e=>{if(!host.hidden&&!e.composedPath().includes(host)&&!e.composedPath().includes(launch))close();},{signal});
   window.addEventListener('ce-language',labels,{signal});window.addEventListener('scroll',reposition,{capture:true,signal});window.addEventListener('resize',reposition,{signal});
   const resize=new ResizeObserver(reposition);resize.observe(launch);
-  function mount(editor){
-    editor=paletteOwner()||editor;const id=editor&&composer.thread(editor);
+  function mount(editor,primary){
+    host.id=primary?'ce-project-files':'';
+    const id=editor&&composer.thread(editor);
     // Native draft updates can briefly remove the editor. Keep the hidden
     // view until a real editor identifies whether the conversation changed.
     if(!editor){close();launch.remove();return;}
+    const nextWorkspace=composer.workspace(editor);
+    const workspaceChanged=workspace!==nextWorkspace;
+    workspace=nextWorkspace;
     if(active!==editor||thread!==id){
       close();const changed=!id||thread!==id;
       if(changed){clearCatalog();manualRoot='';root='';parts=[];input.value='';history=[];historyIndex=-1;}
       active=editor;thread=id;
       if(!changed)for(const node of shadow.querySelectorAll('[data-reference]')){const row=fileRows.get(node);if(row)fileRows.set(node,{...row,editor,thread});}
     }
-    const box=editor?.closest('[data-codex-composer-root],form');if(!box){launch.remove();return;}if(launch.parentElement!==box)box.prepend(launch);
-    const remote=!isLocalFileComposer(editor,id);if(remote&&!launch.disabled){close();clearCatalog();}if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(!host.hidden)place();
+    const box=composer.root(editor);if(box===editor){launch.remove();return;}if(launch.parentElement!==box)box.prepend(launch);
+    const remote=!isLocalFileComposer(editor,id);if(remote&&!launch.disabled){close();clearCatalog();}if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(workspaceChanged&&!manualRoot&&!host.hidden)void projects();if(!host.hidden)place();
   }
-  globalThis.__ceFilePaletteMount=mount;mount(composer.editor());
-  signal.addEventListener('abort',()=>{close();clearCatalog();resize.disconnect();cancelAnimationFrame(layoutFrame);delete composer.paletteOwner;delete globalThis.__ceFilePaletteMount;host.remove();launch.remove();},{once:true});
+  signal.addEventListener('abort',()=>{close();clearCatalog();resize.disconnect();cancelAnimationFrame(layoutFrame);host.remove();launch.remove();},{once:true});
+  return {mount,owner:paletteOwner,mounted:()=>launch.isConnected};
 }

@@ -28,12 +28,13 @@ async function ownsHelper(pid,entry){
   }catch{return false;}
 }
 
-export async function retireOldHelper(state,release,entry,probe){
-  if(!state||state.release===release)return state;
+export async function retireOldHelper(state,release,entry,probe,build,cdpPort){
+  const current=value=>value.release===release&&(!build||value.build===build&&value.cdpPort===cdpPort);
+  if(!state||current(state))return state;
   const pid=state.pid;
   const owned=await ownsHelper(pid,entry);
   const latest=await probe();
-  if(!latest||latest.service!=='codex-enhancer'||latest.pid!==pid||latest.release===release)return latest;
+  if(!latest||latest.service!=='codex-enhancer'||latest.pid!==pid||current(latest))return latest;
   if(!owned)throw Error('检测到另一份或无法确认来源的旧增强服务。请关闭该辅助服务后再次启动。');
   try{process.kill(pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;}
   for(let attempt=0;attempt<100;attempt++){

@@ -5,6 +5,7 @@ import net from 'node:net';
 import {localDirectory} from './preferences.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {buildId} from './build-id.mjs';
 import {retireOldHelper} from './sidecar-upgrade.mjs';
 import {validTarget} from './runtime-ui.mjs';
 import {closeWindowsDesktop, windowsDesktop} from './windows.mjs';
@@ -100,30 +101,44 @@ function macClientRunning(){
 export async function health(port=18923) {
   try {const response=await fetch(`http://127.0.0.1:${port}/api/health`,{signal:AbortSignal.timeout(1000)});return await response.json();} catch {return null;}
 }
-async function desktopReady(port){
+async function desktopTargets(port){
   try{
     const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1000)});
-    return response.ok&&(await response.json()).some(target=>validTarget(target,port));
-  }catch{return false;}
+    if(!response.ok)return null;
+    const targets=await response.json();
+    return Array.isArray(targets)?targets.filter(target=>validTarget(target,port)):null;
+  }catch{return null;}
+}
+export function mountStage(targets,helper){
+  if(targets===null)return 'endpoint';
+  if(!targets.length)return 'page';
+  if(helper?.cdp!=='connected'||!helper.mount?.ready)return 'bridge';
+  const {visible,mounted}=helper.mount;
+  if(!visible)return 'waiting';
+  return mounted===visible?'mounted':'composer';
 }
 export async function launch() {
   const port=Number(process.env.CE_PORT||18923), cdpPort=Number(process.env.CE_CDP_PORT||9229);
+  const build=await buildId();
+  const matches=helper=>helper?.service==='codex-enhancer'&&helper.release===manifest.version&&helper.build===build&&helper.cdpPort===cdpPort;
   let state=await health(port);
   if(state && state.service!=='codex-enhancer')throw new Error(`Port ${port} is occupied by a different service`);
   const entry=fileURLToPath(new URL('../sidecars/panel/main.mjs',import.meta.url));
-  state=await retireOldHelper(state,manifest.version,entry,()=>health(port));
-  if(state&&(state.service!=='codex-enhancer'||state.release!==manifest.version))throw Error('辅助服务端口已被其他进程占用。');
+  state=await retireOldHelper(state,manifest.version,entry,()=>health(port),build,cdpPort);
+  if(state&&!matches(state))throw Error('辅助服务端口已被其他进程占用。');
   const cleanEnv=sanitizeLauncherEnv(process.env);
+  const noProxy=mergeNoProxy([cleanEnv.NO_PROXY,cleanEnv.no_proxy].filter(Boolean).join(','));
+  cleanEnv.NO_PROXY=cleanEnv.no_proxy=noProxy;
   if(!state) {
     const dir=join(localDirectory,'logs');await mkdir(dir,{recursive:true});
     const log=await open(join(dir,'sidecar.log'),'a',0o600);
     const child=spawn(process.execPath,['--max-old-space-size=256',entry],{detached:true,stdio:['ignore',log.fd,log.fd],env:cleanEnv});
     child.on('error',error=>console.error(error.message));child.unref();await log.close();
-    for(let attempt=0;attempt<30;attempt++) {await new Promise(r=>setTimeout(r,200));state=await health(port);if(state?.service==='codex-enhancer'&&state.release===manifest.version)break;}
-    if(state?.service!=='codex-enhancer'||state.release!==manifest.version)throw new Error(`Sidecar startup failed; inspect ${dir}/sidecar.log`);
+    for(let attempt=0;attempt<30;attempt++) {await new Promise(r=>setTimeout(r,200));state=await health(port);if(matches(state))break;}
+    if(!matches(state))throw new Error(`辅助服务未就绪，请查看 ${dir}/sidecar.log`);
   }
   if(process.platform==='darwin'&&process.argv.includes('--interactive')){
-    const debugging=await desktopReady(cdpPort);
+    const debugging=(await desktopTargets(cdpPort))!==null;
     let running=macClientRunning();
     if(running&&!debugging){
       const result=execFileSync('/usr/bin/osascript',['-e','button returned of (display dialog "ChatGPT 当前没有开启调试连接，聊天输入框的指标尚未挂载。\\n\\n可正常退出后重新连接；请先结束正在运行的任务。确认后将正常退出并重新打开 App。" buttons {"取消", "退出并重新连接"} default button "取消" with title "CodexEnhancer")'],{encoding:'utf8'}).trim();
@@ -140,30 +155,38 @@ export async function launch() {
   if(process.platform==='darwin')execFileSync('/usr/bin/open',['-b',bundleId,...envArgs,'--args',...args],{env:cleanEnv});
   if(process.platform==='win32'){
     const executable = await windowsDesktop();
-    if (process.argv.includes('--interactive') && !(await desktopReady(cdpPort))) {
+    if (process.argv.includes('--interactive') && (await desktopTargets(cdpPort))===null) {
       await closeWindowsDesktop(executable, { force: process.argv.includes('--force-restart') });
     }
     const child=spawn(executable,args,{detached:true,stdio:'ignore',windowsHide:false,env:{...cleanEnv,...proxyEnv}});
     await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();
   }
-  let reachable=false;
-  const deadline = Date.now() + (process.platform==='win32' ? 60000 : 30000);
+  let stage='endpoint';
+  const deadline=Date.now()+(process.platform==='win32'?60000:30000);
+  let waitingSince=0;
   while(Date.now()<deadline){
-    if(await desktopReady(cdpPort)){
-      reachable=true;
-      const helper=await health(port);
-      if(helper?.release===manifest.version&&helper.cdp==='connected'){
-        console.log('Codex 聊天内增强已连接。');return;
-      }
+    const targets=await desktopTargets(cdpPort),helper=await health(port);
+    stage=mountStage(targets,matches(helper)?helper:null);
+    if(stage==='mounted'){
+      console.log(`Codex 增强已挂载（${helper.mount.mounted} 个输入框）。`);return;
     }
+    if(stage==='waiting'){
+      waitingSince ||= Date.now();
+      if(Date.now()-waitingSince>=2500){console.log('Codex 增强已连接，等待打开对话。');return;}
+    }else waitingSince=0;
     await new Promise(resolve=>setTimeout(resolve,200));
   }
-  if(reachable){console.error('已打开 Codex，增强服务尚未挂载，请查看 .local/logs/sidecar.log。');process.exitCode=1;}
-  else {
-    const message='当前 App 未开放调试端口。请正常退出 Codex，再通过 '+(process.platform==='win32'?'launch.cmd':'CodexEnhancer (Debug).app')+' 重新打开。';
-    console.error(message);
-    if(process.platform==='darwin'&&process.argv.includes('--interactive'))execFileSync('/usr/bin/osascript',['-e','display alert "CodexEnhancer 尚未连接" message "当前 App 未开放调试端口。请正常退出 ChatGPT，再通过 Debug 启动器重新打开。"']);
-    process.exitCode=1;
+  const failure={
+    endpoint:'客户端调试端口未开启。请正常退出 Codex，再通过增强启动器打开。',
+    page:'调试端口已开启，尚未检测到可挂载的 Codex 页面。',
+    bridge:'已发现 Codex 页面，增强桥接未完成初始化。',
+    composer:'增强桥接已连接，部分对话输入框的控件未挂载。',
+    waiting:'增强桥接已连接，等待打开对话。'
+  }[stage];
+  console.error(failure+' 查看 .local/logs/sidecar.log。');
+  if(process.platform==='darwin'&&process.argv.includes('--interactive')){
+    execFileSync('/usr/bin/osascript',['-e','display alert "CodexEnhancer" message '+JSON.stringify(failure)]);
   }
+  process.exitCode=stage==='waiting'?0:1;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))launch().catch(error=>{console.error(error.message);process.exitCode=error.code==='CE_DESKTOP_STILL_RUNNING'?2:1;});

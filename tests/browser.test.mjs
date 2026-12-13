@@ -8,7 +8,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {spa
 const chrome=process.env.CE_BROWSER;
 test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{skip:!chrome,timeout:90000},async()=>{
  const profile=await mkdtemp(join(tmpdir(),'ce-browser-'));const id='01234567-1234-1234-1234-123456789012';const s={...publicSession(initial(id)),title:'Fixture session',composition:[]};s.window=258400;s.last.input_tokens=59400;s.turns=12;s.steps=2241;s.compactions=5;s.hitRate=97.8;s.model='gpt-6.1-sol';s.requests=880;s.composition=[{name:'User',percent:59.9,tokens:35580},{name:'Tool results',percent:15.8,tokens:9385},{name:'Tool schemas',percent:10.4,tokens:6178},{name:'Rules',percent:5.7,tokens:3386},{name:'Thinking',percent:4.2,tokens:2495},{name:'Answer',percent:4,tokens:2376}];s.trend=[{input:40000,delta:40000},{input:50000,delta:10000},{input:60000,delta:10000},{input:20000,delta:-40000},{input:25000,delta:5000}];s.completedTurns=[{id:'turn-1',answerIds:['answer-1'],usage:{input_tokens:100,output_tokens:20,total_tokens:120},requests:1,steps:3,compactions:0,seconds:10,speed:2,hitRate:50,model:'fixture',contextInput:100,contextWindow:1000}];s.quota={fiveHour:{used:25,reset:Math.floor(Date.now()/1000)+3600}};const store={snapshot:()=>({sessions:[{...s,id:'guardian',title:'Guardian review',model:'codex-auto-review'},s],days:{},models:{},usage:{scope:'local',today:'2026-12-02',firstDate:'2026-12-02',timeZone:'Asia/Shanghai',days:[{date:'2026-12-02',models:{fixture:{total:100,uncached:40,cacheRead:40,cacheWrite:0,output:20,requests:1}}}],models:['fixture'],requests:1,totalTokens:100,monthTokens:100,weekTokens:100,todayTokens:100},updated:'fixture'}),detail:x=>x===id?s:null};const server=createServer(store);await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
- const fixture=http.createServer((req,res)=>res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(`<html><body style="margin:0;background:#f8f8f8;color:#202124;font:14px system-ui"><div id="app">Native host content</div><article data-turn-id="turn-1"><div data-message-id="answer-1">Answer</div></article><form style="position:fixed;bottom:20px;left:80px;right:80px;border:1px solid #ddd;border-radius:20px;padding:16px;background:#fafafa"><textarea aria-label="Composer" style="display:block;width:100%;height:65px;border:0;background:transparent"></textarea><div role="toolbar" style="display:flex;align-items:center"><span>＋　Codex　⌄</span></div></form></body></html>`));await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
+ const fixture=http.createServer((req,res)=>res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(`<html><body style="margin:0;background:#f8f8f8;color:#202124;font:14px system-ui"><div id="app">Native host content</div><div data-includes-composer="true"><article data-turn-id="turn-1"><div data-message-id="answer-1">Answer</div></article><form style="position:fixed;bottom:20px;left:80px;right:80px;border:1px solid #ddd;border-radius:20px;padding:16px;background:#fafafa"><textarea aria-label="Composer" style="display:block;width:100%;height:65px;border:0;background:transparent"></textarea><div role="toolbar" style="display:flex;align-items:center"><span>＋　Codex　⌄</span></div></form></div></body></html>`));await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
  const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;
  try{
  let pages;for(let i=0;i<60;i++){try{pages=await(await fetch('http://127.0.0.1:19331/json/list')).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}assert.ok(pages?.length);
@@ -47,6 +47,38 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await until(quotaChip+'?.textContent.includes("75%")');
  await verifyComposerDrag(c,evaluate,id,projectB);
  await verifyFilePalette(c,evaluate);
+ // Both panes may render the same turn IDs, but each owns its metrics and response.
+ const sideId='aaaabbbb-2222-4333-8444-555555555555';
+ const savedDetail=store.detail;
+ const sideSession={...s,id:sideId,window:120000,last:{...s.last,input_tokens:72000},
+   completedTurns:s.completedTurns.map(turn=>({...turn,model:'side-model'})),cwd:projectB};
+ store.detail=sessionId=>sessionId===sideId?sideSession:savedDetail(sessionId);
+ try{
+   await evaluate(`(()=>{
+     const main=document.querySelector('form');main.dataset.appShellFocusArea='main';
+     main.querySelector('textarea').dataset.codexComposer='';
+     const side=document.createElement('div');side.id='parallel-conversation';side.dataset.includesComposer='true';
+     side.dataset.appShellFocusArea='side';side.dataset.conversationId=${JSON.stringify(sideId)};
+     side.style.cssText='position:fixed;right:20px;top:90px;width:360px;background:white';
+     side.innerHTML='<article data-turn-id="turn-1"><div data-message-id="answer-1">Side reply</div></article><form><textarea data-codex-composer></textarea><div role="toolbar">Side toolbar</div></form>';
+     document.body.append(side);globalThis.__ceReconcile();
+   })()`);
+   const sideStrip='document.querySelector("#parallel-conversation [data-ce-strip]")';
+   await until(sideStrip+'?.shadowRoot.querySelector("[data-card=context]")?.textContent.includes("60%")');
+   await until('document.querySelector("#parallel-conversation .ce-turn-summary")?.textContent.includes("side-model")');
+   assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").textContent.includes("23%")'),true);
+   assert.equal(await evaluate('document.querySelector(".ce-turn-summary").textContent.includes("side-model")'),false);
+   await evaluate('document.querySelector("#parallel-conversation [data-ce-project-files]").click()');
+   await until('Array.from(document.querySelectorAll("[data-ce-file-palette]")).some(host=>!host.hidden&&host.shadowRoot.querySelector("nav span").title==='+JSON.stringify(projectB)+')');
+   await evaluate('document.querySelector("#parallel-conversation textarea").focus()');
+   assert.deepEqual(await evaluate('__ceMountState()'),{visible:2,mounted:2});
+ }finally{
+   store.detail=savedDetail;
+   await evaluate(`(()=>{document.querySelector('#parallel-conversation')?.remove();
+     const form=document.querySelector('form');delete form.dataset.appShellFocusArea;delete form.querySelector('textarea').dataset.codexComposer;
+     globalThis.__ceReconcile();})()`);
+ }
+
  // Keep the actual file popover open while the client and OS settings disagree.
  const palette="document.querySelector('#ce-project-files')";
  const expectPalette=async mode=>{

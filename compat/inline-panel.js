@@ -51,10 +51,10 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
    try{
      const next=await transport.call('quota');
      if(disposed||request!==quotaRequest)return;
-     account=next;quotaState='ready';globalThis.__ceUpdateStrip?.(session,account);
+     account=next;quotaState='ready';transport.updateStrip?.(session,account);
    }catch{
      if(disposed||request!==quotaRequest)return;
-     account=null;quotaState='error';globalThis.__ceUpdateStrip?.(session,account);
+     account=null;quotaState='error';transport.updateStrip?.(session,account);
    }
    if(tab==='quota'&&!root.hidden)render();
  }
@@ -76,20 +76,20 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
  async function refresh(){
    if(disposed)return;
    const id=transport.currentId();
-   if(id!==activeId){activeId=id;revision++;busy=false;session=null;error='';globalThis.__ceUpdateStrip?.(null,account);render();}
+   if(id!==activeId){activeId=id;revision++;busy=false;session=null;error='';transport.updateStrip?.(null,account);render();}
    if(id||(tab==='quota'&&!root.hidden))void loadQuota();
    if(busy||!id)return;
    const request=revision;busy=true;
    try{
      const next=await transport.call('session',{id});
      if(disposed||request!==revision||id!==transport.currentId())return;
-     session=next;error='';globalThis.__ceUpdateStrip?.(session,account);render();
+     session=next;error='';transport.updateStrip?.(session,account);render();
    }catch(e){if(!disposed&&request===revision){error=e.message;render();}}
    finally{if(request===revision)busy=false;}
  }
  transport.refreshThread=refresh;
  const abort=new AbortController();
- window.addEventListener('ce-language',event=>{locale=event.detail;globalThis.__ceUpdateStrip?.(session,account);render();},{signal:abort.signal});
- root.addEventListener('click',async event=>{const action=event.target.closest('[data-action]')?.dataset.action;if(!action)return;try{if(action==='close'){transport.close();return;}if(action.startsWith('locale:')){locale=action.slice(7);localStorage.setItem('ce-locale',locale);window.dispatchEvent(new CustomEvent('ce-language',{detail:locale}));globalThis.__ceUpdateStrip?.(session,account);}else if(action==='list'||action==='bars')bars=action==='bars';else if(action==='Total'||action==='Delta')delta=action==='Delta';else if(action==='drawer')drawer=!drawer;else if(action==='settings')settings=!settings;else if(action==='dashboard'){await transport.openDashboard?.(tab==='tokens'?'Daily/Weekly':'Session');return;}else if(action==='compact')error=transport.compact();else if(action==='refresh'){await refresh();return;}else if(action==='quota'){await loadQuota(true);return;}render();}catch(e){error=e.message;render();}},{signal:abort.signal});
+ window.addEventListener('ce-language',event=>{locale=event.detail;transport.updateStrip?.(session,account);render();},{signal:abort.signal});
+ root.addEventListener('click',async event=>{const action=event.target.closest('[data-action]')?.dataset.action;if(!action)return;try{if(action==='close'){transport.close();return;}if(action.startsWith('locale:')){locale=action.slice(7);localStorage.setItem('ce-locale',locale);window.dispatchEvent(new CustomEvent('ce-language',{detail:locale}));transport.updateStrip?.(session,account);}else if(action==='list'||action==='bars')bars=action==='bars';else if(action==='Total'||action==='Delta')delta=action==='Delta';else if(action==='drawer')drawer=!drawer;else if(action==='settings')settings=!settings;else if(action==='dashboard'){await transport.openDashboard?.(tab==='tokens'?'Daily/Weekly':'Session');return;}else if(action==='compact')error=transport.compact();else if(action==='refresh'){await refresh();return;}else if(action==='quota'){await loadQuota(true);return;}render();}catch(e){error=e.message;render();}},{signal:abort.signal});
  transport.showCard=card=>{tab=['context','tokens','quota','speed'].includes(card)?card:'context';render();if(tab==='quota')void loadQuota();};render();void refresh();const timer=setInterval(refresh,4000),clock=setInterval(()=>{for(const el of root.querySelectorAll('[data-reset]'))el.textContent=globalThis.ceQuotaView.countdown(Number(el.dataset.reset));},1000);return ()=>{disposed=true;abort.abort();clearInterval(timer);clearInterval(clock);delete transport.refreshThread;delete transport.showCard;};
 };

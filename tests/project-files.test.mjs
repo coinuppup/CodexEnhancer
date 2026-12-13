@@ -243,3 +243,17 @@ test('damaged saved-folder settings are reported and never overwritten by a muta
   assert.ok((await catalog.projects(home)).stateError);await assert.rejects(catalog.choose(),/Cannot load saved folders/);
   assert.equal(await readFile(settingsFile,'utf8'),'{broken');
 });
+
+test('workspace hint handles a new draft and an unregistered cwd remains temporary',async t=>{
+  const home=await temporaryHome(t),project=join(home,'main'),workspace=join(home,'新工作区');
+  await Promise.all([mkdir(project),mkdir(workspace)]);
+  await writeFile(join(workspace,'文档 with spaces.md'),'test');
+  let catalog=projectFiles({home,roots:[project]});
+  assert.equal((await catalog.projects(project,workspace)).current,workspace);
+  assert.equal((await catalog.projects(null,workspace)).current,workspace);
+  assert.equal((await catalog.projects(workspace)).current,workspace);
+  assert.deepEqual((await catalog.list({root:workspace})).rows.map(row=>row.name),['文档 with spaces.md']);
+  assert.equal((await catalog.projects(project,join(home,'missing'))).current,project);
+  catalog=projectFiles({home,roots:[project]});
+  assert.deepEqual((await catalog.projects()).projects.map(p=>p.root),[project]);
+});

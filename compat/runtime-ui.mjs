@@ -23,7 +23,7 @@ export class Connection{
 export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,hostOrigin=null,preferenceFile,files=projectFiles({roots}),loadQuota=quotaReader()}={}){
  const prefs=await preferences(preferenceFile);
  store.language=prefs.values["ce-locale"]||"zh";
- const clients=new Map();let stopped=false,busy=false;
+ const clients=new Map();let stopped=false,busy=false,lastDiagnostic;
  const css=(await Promise.all(['../assets/agy/cards.css','./inline.css','../sidecars/panel/quota.css'].map(path=>readFile(new URL(path,import.meta.url),'utf8')))).join('\n');
  const app=(await Promise.all(['../assets/agy/quota-forecast.js','../sidecars/panel/quota-view.js','./inline-panel.js'].map(path=>readFile(new URL(path,import.meta.url),'utf8')))).join('\n');
  const composer=await readFile(new URL('./composer.js',import.meta.url),'utf8');
@@ -36,14 +36,25 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
  const dashboardSources=await Promise.all(dashboardFiles.map(file=>readFile(new URL(file,import.meta.url),'utf8')));
  const dashboardCss=(await Promise.all(['styles.css','quota.css'].map(f=>readFile(new URL('../sidecars/panel/'+f,import.meta.url),'utf8')))).join('\n');
  const pageGuard=`window===window.top && (${composerOrigin.toString()})(location.href,${JSON.stringify(hostOrigin)})`;
- const makeSource=()=>`(()=>{const boot=async()=>{if (${pageGuard}) { const saved=await new Promise(resolve=>{
-  const previous=globalThis.__ceResolve,key='boot-preferences';
-  const finish=v=>{clearTimeout(timer);globalThis.__ceResolve=previous;resolve(v||{});};
-  const timer=setTimeout(()=>finish(${JSON.stringify(prefs.values)}),2500);
-  globalThis.__ceResolve=(id,data,error)=>id===key?finish(data):previous?.(id,data,error);
-  globalThis.__codexEnhancerCallV1(JSON.stringify({id:key,method:'preferences'}));});const localStorage={getItem:key=>saved[key]??null,setItem:(key,value)=>{saved[key]=String(value);void globalThis.__ceTransport.call('preference',{key,value:String(value)}).catch(error=>console.warn(error.message));}}; globalThis.__ceSyncLanguage=value=>{if(saved['ce-locale']===value)return;saved['ce-locale']=value;window.dispatchEvent(new CustomEvent('ce-language',{detail:value}));};globalThis.__ceAssets=${JSON.stringify({css,dashboardCss})};\n${app}\n${stripOptions}\n${composer}\n${injected}\n${links}\n${dashboardSources.join("\n")}\n${documents}\n${turns}\n}};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();})();`;
+ const makeSource=()=>`(()=>{if(!(${pageGuard}))return;
+ const boot=async()=>{globalThis.__ceCleanup?.();const saved=await new Promise(resolve=>{
+  const previous=globalThis.__ceResolve,key='boot-'+crypto.getRandomValues(new Uint32Array(2)).join('-');
+  const defaults=${JSON.stringify(prefs.values)};
+  const finish=value=>{clearTimeout(timer);if(globalThis.__ceResolve===receive)globalThis.__ceResolve=previous;resolve(value||defaults);};
+  const receive=(id,data,error)=>id===key?finish(data):previous?.(id,data,error);
+  const timer=setTimeout(()=>finish(defaults),2500);
+  globalThis.__ceResolve=receive;
+  try{globalThis.__codexEnhancerCallV1(JSON.stringify({id:key,method:'preferences'}));}catch{finish(defaults);}});const localStorage={getItem:key=>saved[key]??null,setItem:(key,value)=>{saved[key]=String(value);void globalThis.__ceTransport.call('preference',{key,value:String(value)}).catch(error=>console.warn(error.message));}}; globalThis.__ceSyncLanguage=value=>{if(saved['ce-locale']===value)return;saved['ce-locale']=value;window.dispatchEvent(new CustomEvent('ce-language',{detail:value}));};globalThis.__ceAssets=${JSON.stringify({css,dashboardCss})};\n${app}\n${stripOptions}\n${composer}\n${injected}\n${links}\n${dashboardSources.join("\n")}\n${documents}\n${turns}\n
+ globalThis.__ceReconcile();
+ };
+ const start=()=>globalThis.__ceBoot??=boot().finally(()=>{delete globalThis.__ceBoot;});
+ return document.readyState==='loading'
+   ?new Promise((resolve,reject)=>document.addEventListener('DOMContentLoaded',()=>start().then(resolve,reject),{once:true}))
+   :start();
+ })();`;
  async function connect(t){
   const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{ws.close();reject(new Error('Connect timeout'));},4000);ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(timer);reject(new Error('WebSocket failed'));},{once:true});});
+  if(stopped){ws.close();throw new Error('Runtime stopping');}
   const granted=new Set();let c; c=new Connection(ws,async e=>{if(e.method!=='Runtime.bindingCalled'||e.params.name!==BINDING)return;let q;try{const trusted=await c.call('Runtime.evaluate',{expression:pageGuard,returnByValue:true,contextId:e.params.executionContextId});if(!trusted.result?.value)return;q=JSON.parse(e.params.payload);if(typeof q.id!=='string'||q.id.length>100)return;let data;
     if(q.method==='preference'){await prefs.set(q.args?.key,q.args?.value);
       if(q.args.key==='ce-locale'&&['en','zh','tw'].includes(q.args.value)){
@@ -53,7 +64,7 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
       data=true;}
     else if(q.method==='preferences')data=prefs.values;
     else if(q.method==='ping')data=true;
-    else if(q.method==='fileProjects')data=await files.projects(q.args?.thread?store.detail(q.args.thread)?.cwd:null);
+    else if(q.method==='fileProjects')data=await files.projects(q.args?.thread?store.detail(q.args.thread)?.cwd:null,q.args?.workspace);
     else if(q.method==='projectFolder')data=await files.list(q.args);
     else if(q.method==='chooseProjectFolder')data=await files.choose();
     else if(q.method==='parentProjectFolder')data=files.parent(q.args);
@@ -81,43 +92,64 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
     else throw new Error('Unknown method');
     await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},${JSON.stringify(data??null)},null)`,contextId:e.params.executionContextId});
    }catch(error){if(q?.id)await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},null,${JSON.stringify(error.message)})`,contextId:e.params.executionContextId}).catch(()=>{});}});
-  const client={c,ws,connectedAt:Date.now()};
+  const client={c,ws};
   clients.set(t.id,client);
   ws.addEventListener('close',()=>{if(clients.get(t.id)===client)clients.delete(t.id);});
-  try{const source=makeSource();await c.call('Runtime.enable');await c.call('Page.enable');await c.call('Runtime.addBinding',{name:BINDING});const registration=await c.call('Page.addScriptToEvaluateOnNewDocument',{source});client.registration=registration.identifier;const result=await c.call('Runtime.evaluate',{expression:source});if(result.exceptionDetails)throw new Error(result.exceptionDetails.text);}catch(e){ws.close();clients.delete(t.id);throw e;}
+  try{const source=makeSource();await c.call('Runtime.enable');await c.call('Page.enable');await c.call('Runtime.addBinding',{name:BINDING});const registration=await c.call('Page.addScriptToEvaluateOnNewDocument',{source});client.registration=registration.identifier;const result=await c.call('Runtime.evaluate',{expression:source,awaitPromise:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);}catch(e){await disconnect(t.id,client);throw e;}
  }
  async function disconnect(id,client){
-  clients.delete(id);
+  if(clients.get(id)===client)clients.delete(id);
   const {c,ws,registration}=client;
   if(registration)await c.call('Page.removeScriptToEvaluateOnNewDocument',{identifier:registration}).catch(()=>{});
   await c.call('Runtime.removeBinding',{name:BINDING}).catch(()=>{});
   ws.close();c.dispose();
  }
+ async function rendererState(client){
+  const expression=`(async()=>await globalThis.__ceTransport?.call('ping',{},1500)
+    ?globalThis.__ceMountState?.():null)()`;
+  const response=await client.c.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+  const state=response.result?.value;
+  if(!Number.isInteger(state?.visible)||!Number.isInteger(state?.mounted))throw new Error('Renderer bridge did not acknowledge initialization');
+  return state;
+ }
  async function check(target){
   const client=clients.get(target.id);
   if(client){
-   if(Date.now()-client.connectedAt<3000)return;
-   const {c}=client;
-   try{
-    // A renderer can retain the toolbar while its binding has stopped delivering requests.
-    const expression="globalThis.__ceTransport?.call('ping',{},2000).catch(()=>false) ?? false";
-    const response=await c.call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
-    if(response.result?.value===true)return;
-   }catch{}
-   await disconnect(target.id,client);
+   try{return await rendererState(client);}
+   catch{await disconnect(target.id,client);}
   }
-  if(!stopped)await connect(target);
+  if(stopped)return null;
+  await connect(target);
+  return rendererState(clients.get(target.id));
+ }
+ function report(status,detail){
+   store.cdpStatus=status;
+   const diagnostic=detail||status;
+   if(diagnostic!==lastDiagnostic){
+     lastDiagnostic=diagnostic;
+     console.log('[CDP] '+diagnostic);
+   }
  }
  async function tick(){
   if(stopped||busy)return;
   busy=true;
   try{
    const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(3000)});
+   if(!response.ok)throw new Error('Debug target list returned '+response.status);
    const targets=(await response.json()).filter(t=>validTarget(t,port,hostOrigin));
    const results=await Promise.allSettled(targets.map(check));
-   const connected=results.filter(r=>r.status==='fulfilled').length;
-   store.cdpStatus=connected?'connected':targets.length?'offline: bridge unavailable':'no eligible page';
-  }catch(e){store.cdpStatus='offline: '+e.message;}finally{busy=false;}
+   const states=results.flatMap(result=>result.status==='fulfilled'&&result.value?[result.value]:[]);
+   const visible=states.reduce((count,state)=>count+state.visible,0);
+   const mounted=states.reduce((count,state)=>count+state.mounted,0);
+   store.mountStatus={targets:targets.length,ready:states.length,visible,mounted};
+   const failure=results.find(result=>result.status==='rejected');
+   const status=states.length?'connected':targets.length?'offline: bridge unavailable':'no eligible page';
+   report(status,`${status}; pages ${states.length}/${targets.length}; composers ${mounted}/${visible}`+
+     (failure?' · '+String(failure.reason?.message||failure.reason).split('\n')[0]:''));
+  }catch(e){
+   store.mountStatus=null;
+   report('offline: debug endpoint unavailable','Debug endpoint unavailable: '+(e.cause?.code||e.message));
+  }finally{busy=false;}
  }
  await tick();const timer=setInterval(tick,3000);
  return async()=>{

@@ -24,7 +24,7 @@ export function createServer(store) {
       const viewerNavigation=['/','/reader/'].includes(url.pathname)&&req.headers['sec-fetch-mode']==='navigate';
       if(req.headers.host!==host||!viewerNavigation&&(req.headers.origin&&req.headers.origin!==`http://${host}`||req.headers['sec-fetch-site']==='cross-site'))return send(403,{error:'Local same-origin access only'});
       if(req.method!=='GET')return send(405,{error:'Read-only API'});
-      if(url.pathname==='/api/health')return send(200,{service:'codex-enhancer',version:2,release:manifest.version,pid:process.pid,scanning:store.scanning,cdp:store.cdpStatus||'disabled'});
+      if(url.pathname==='/api/health')return send(200,{service:'codex-enhancer',version:2,release:manifest.version,build:store.build,pid:process.pid,scanning:store.scanning,cdpPort:store.cdpPort,cdp:store.cdpStatus||'starting',mount:store.mountStatus});
       if(url.pathname==='/api/snapshot')return send(200,store.snapshot(url.searchParams.get('session')));
       if(url.pathname==='/api/session'){const s=store.detail(url.searchParams.get('id'));return send(s?200:404,s||{error:'Session not found'});}
       if(url.pathname.startsWith('/api/document/')) {

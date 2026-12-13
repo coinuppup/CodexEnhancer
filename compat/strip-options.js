@@ -1,4 +1,4 @@
-globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange) => {
+globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, openDashboard) => {
   const keys=['speed','tokens','quota','context'];
   const tr=(zh,en,tw=zh)=>{const l=localStorage.getItem('ce-locale');return l==='en'?en:l==='tw'?tw:zh;};
   const name=key=>({speed:tr('速度','Speed'),tokens:tr('Token / 缓存','Token / cache','Token / 快取'),quota:tr('剩余额度','Remaining quota','剩餘額度'),context:tr('上下文','Context','上下文')})[key];
@@ -16,7 +16,17 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange) =>
   const compact=document.createElement('button');
   compact.type='button';compact.title='展开或收起指标';compact.setAttribute('aria-label',compact.title);
   compact.dataset.toggle='';compact.onclick=()=>{collapsed=!collapsed;save();fit();};
-  function save(){localStorage.setItem('ce-strip-options',JSON.stringify({order,hidden:[...hidden],colors,collapsed,theme,cacheMode}));}
+  function save(){
+    const options={order:[...order],hidden:[...hidden],colors:{...colors},collapsed,theme,cacheMode};
+    localStorage.setItem('ce-strip-options',JSON.stringify(options));
+    window.dispatchEvent(new CustomEvent('ce-strip-options',{detail:options}));
+  }
+  window.addEventListener('ce-strip-options',({detail})=>{
+    order.splice(0,order.length,...detail.order);
+    hidden.clear();for(const key of detail.hidden)hidden.add(key);
+    Object.assign(colors,detail.colors);
+    ({collapsed,theme,cacheMode}=detail);onThemeChange();fit();
+  },{signal});
   function apply(){
     for(const el of [strip.getRootNode().host,overlay]) el.dataset.preferredTheme=theme;
     strip.dataset.cacheMode=cacheMode;strip.dataset.density=density;
@@ -44,7 +54,7 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange) =>
   ring.setAttribute('aria-hidden','true');
   ring.style.cssText='width:12px;height:12px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;box-sizing:border-box';
   fallback.append(ring);
-  fallback.onclick=()=>globalThis.__ceTransport.openDashboard?.('Session');
+  fallback.onclick=openDashboard;
   function fits(){
     const boundary=footer.getBoundingClientRect();
     const composer=footer.closest('[data-codex-composer-root],form');
@@ -67,9 +77,10 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange) =>
     return true;
   }
   function fit(){
-    if(!footer||!host.isConnected)return;
+    if(!host.isConnected)return;
     host.removeAttribute('data-no-room');
     apply();
+    if(!footer)return;
     for(const mode of collapsed?['icons','single']:['full','icons','single']){
       strip.dataset.density=density=mode;
       if(fits())break;
