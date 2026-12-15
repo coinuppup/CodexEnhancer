@@ -71,13 +71,15 @@ function installComposerDrag(composer, signal, paletteRows) {
 
     const hostId=propsAt(tree,p=>p.hostId);
     if(hostId!=='local')return;
-    const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
     // Section and folder labels are localized. Only the host's mapping can
     // identify the file consistently in both Changed Files and All Files.
     const type=row.dataset.itemType;
     if(!['file','folder','directory'].includes(type))return;
+    const resolve=propsAt(tree,p=>typeof p.getTargetPath==='function'&&p.getTargetPath);
+    const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
+    const mapPath=key=>resolve?.(key)??paths?.get?.(key);
     const key=row.dataset.itemPath;
-    const mapped=paths?.get?.(key)??(type!=='file'?paths?.get?.(key.replace(/\/$/,'')):null);
+    const mapped=mapPath(key)??(type!=='file'&&key.endsWith('/')?mapPath(key.slice(0,-1)):null);
     const data=pathReference(mapped,type==='file'?'file':'directory');
     if(data)return {node:row,data};
   }

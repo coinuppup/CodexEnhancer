@@ -154,6 +154,28 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await drag(treeRow(2));
     assert.deepEqual(await evaluate('fixtureDragNodes.slice(6).map(n=>n.attrs.fsPath)'),['/work/a/same.md','/work/b/same.md','/work/a/same.md','/work/folder']);
     assert.equal(await evaluate('fixtureDragNodes.at(-1).attrs.matchType'),'directory');
+    await inPage(() => {
+      const tree=document.querySelector('file-tree-container');
+      const fiber=tree.__reactFiber$fixture;
+      fiber.return.memoizedProps.hostId='local';
+      const paths=fiber.memoizedProps.targetPathByDisplayPath;
+      paths.set('All Files/b/same.md','/work/b/same.md');
+      fiber.memoizedProps={getTargetPath:path=>paths.get(path)};
+      const folder=tree.shadowRoot.querySelector('[data-item-type=directory]');
+      folder.dataset.itemType='folder';
+      folder.dataset.itemPath+='/';
+    });
+    await drag(treeRow(1));
+    await drag(treeRow(2));
+    await drag(treeRow(3));
+    await drag(treeRow(4));
+    await inPage(() => {
+      document.querySelector('file-tree-container').__reactFiber$fixture.return.memoizedProps.hostId='remote';
+    });
+    await drag(treeRow(2));
+    assert.deepEqual(await evaluate('fixtureDragNodes.slice(10).map(n=>[n.attrs.fsPath,n.attrs.matchType])'),[
+      ['/work/a/same.md','file'],['/work/b/same.md','file'],['/work/folder','directory']
+    ]);
     await inPage(()=>{
       const chip=document.createElement('span');chip.dataset.fileReference='';
       chip.dataset.promptLinkHref='/tmp/本地.command';chip.id='message-file';chip.textContent='本地.command';
@@ -193,7 +215,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await drag('panel:[data-file]');
     await drag('panel:[data-file]',{beforeRelease:async()=>assert.match(await evaluate("document.querySelector('.ce-drag-file-name').textContent"),/跨项目.md$/)});
     assert.ok((await evaluate('fixtureDragNodes.at(-1).attrs.fsPath')).endsWith('跨项目.md'));
-    assert.equal(await evaluate('fixtureDragNodes.length'),16);
+    assert.equal(await evaluate('fixtureDragNodes.length'),19);
     await evaluate(panel+".querySelector('.close').click()");
     const posixName='a\\b\\';
     await inPage(name=>{document.querySelector('#message-file').dataset.promptLinkHref='/work/'+name;},posixName);
