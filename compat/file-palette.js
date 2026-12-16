@@ -252,14 +252,16 @@ function installFilePalette(composer,transport,signal,fileRows,insertFile){
     const nextWorkspace=composer.workspace(editor);
     const workspaceChanged=workspace!==nextWorkspace;
     workspace=nextWorkspace;
-    if(active!==editor||thread!==id){
-      close();const changed=!id||thread!==id;
+    if(active!==editor||thread!==id||workspaceChanged){
+      if(active!==editor||thread!==id)close();
+      else {++opening;++navigationRequest;choose.disabled=false;}
+      const changed=!id||thread!==id||workspaceChanged;
       if(changed){clearCatalog();manualRoot='';root='';parts=[];input.value='';history=[];historyIndex=-1;}
       active=editor;thread=id;
       if(!changed)for(const node of shadow.querySelectorAll('[data-reference]')){const row=fileRows.get(node);if(row)fileRows.set(node,{...row,editor,thread});}
     }
     const box=composer.root(editor);if(box===editor){launch.remove();return;}if(launch.parentElement!==box)box.prepend(launch);
-    const remote=!isLocalFileComposer(editor,id);if(remote&&!launch.disabled){close();clearCatalog();}if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(workspaceChanged&&!manualRoot&&!host.hidden)void projects();if(!host.hidden)place();
+    const remote=!isLocalFileComposer(editor,id);if(remote&&!launch.disabled){close();clearCatalog();}if(!launch.title||launch.disabled!==remote){launch.disabled=remote;labels();}if(workspaceChanged&&!host.hidden)void projects();if(!host.hidden)place();
   }
   signal.addEventListener('abort',()=>{close();clearCatalog();resize.disconnect();cancelAnimationFrame(layoutFrame);host.remove();launch.remove();},{once:true});
   return {mount,owner:paletteOwner,mounted:()=>launch.isConnected};
