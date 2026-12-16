@@ -241,14 +241,32 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     const nativeFile=otherProject+'/README.md';
     await inPage(path=>{
       window.electronBridge={getPathForFile:file=>file.name==='README.md'?path:null};
+      const side=document.querySelector('#fixture-side-drag');
+      window.fixtureHostDrop={active:false,drops:[]};
+      side.addEventListener('dragenter',()=>{fixtureHostDrop.active=true;});
+      side.addEventListener('drop',e=>{
+        fixtureHostDrop.active=false;
+        fixtureHostDrop.drops.push({
+          files:e.dataTransfer.files.length,text:e.dataTransfer.getData('text/plain'),
+          types:[...e.dataTransfer.types]
+        });
+      });
     },nativeFile);
     const destination=await center('#fixture-side-drag textarea');
     const transfer={items:[],files:[nativeFile],dragOperationsMask:1};
-    for(const type of ['dragEnter','dragOver','drop']){
+    for(const type of ['dragEnter','dragOver']){
       await c.call('Input.dispatchDragEvent',{type,...destination,data:transfer});
     }
+    assert.equal(await evaluate('fixtureHostDrop.active'),true,'host never entered drag state');
+    await c.call('Input.dispatchDragEvent',{type:'drop',...destination,data:transfer});
+    assert.deepEqual(await evaluate('fixtureHostDrop'),{
+      active:false,drops:[{files:0,text:'',types:[]}]
+    },'consumed file drop must finish host drag state without forwarding its payload');
     assert.equal(await evaluate("document.querySelector('#fixture-side-drag textarea').value"),
       '/工作区/项目 B/same.md '+nativeFile+' ');
+    await drag('#message-file',{destination:'#fixture-side-drag textarea'});
+    assert.equal(await evaluate("document.querySelector('#fixture-side-drag textarea').value"),
+      '/工作区/项目 B/same.md '+nativeFile+' /工作区/项目 B/same.md ');
     await evaluate('delete window.electronBridge;');
 
     assert.equal(await evaluate("document.querySelector('form textarea').value"),'keep this draft');
@@ -264,7 +282,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
       const editor = document.querySelector('textarea');
       editor.value='';delete editor.__reactFiber$fixture;
       delete editor.dataset.codexComposer;delete editor.closest('form').dataset.appShellFocusArea;
-      document.querySelector('#fixture-side-drag')?.remove();delete window.electronBridge;
+      document.querySelector('#fixture-side-drag')?.remove();delete window.electronBridge;delete window.fixtureHostDrop;
       globalThis.__ceReconcile();
       document.querySelector('#message-file')?.remove();
       document.querySelector('#drag-controls').remove();delete window.fixtureDragNodes;

@@ -257,9 +257,18 @@ function installComposerDrag(composer, signal, paletteRows) {
       if(ctl){ctl.view.focus();remember(editor,ctl);}
     }catch{report(editor);}
   }
+  function endNativeDrop(event,editor){
+    // We consume the payload in capture phase. Let host drop listeners finish
+    // their drag state with an empty payload, without adding the reference twice.
+    const target=event.composedPath().find(node=>node instanceof Element&&node.isConnected)||editor;
+    target.dispatchEvent(new DragEvent('drop',{
+      bubbles:true,composed:true,cancelable:true,dataTransfer:new DataTransfer()
+    }));
+  }
   function finish(event){
     const current=drag,dest=targetAt(event);
     clear();
+    if(current?.html)endNativeDrop(event,dest?.editor);
     const draft=dest&&current?.drafts.get(dest.editor);
     if(!draft||dest.id!==draft.id)return;
     if(current.palette&&(current.palette.hidden||!current.node.isConnected||paletteRows.get(current.node)?.path!==current.data.path))return;
@@ -319,6 +328,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     const paths=dest&&nativePaths(e);
     if(paths?.length&&!drag?.html){
       e.preventDefault();e.stopImmediatePropagation();clear();
+      endNativeDrop(e,dest.editor);
       const caret=insertionPoint(dest.editor,controllerOf(dest.editor));
       for(const [index,path] of paths.entries())addReference(dest,path,index===0?caret:undefined);
       return;
