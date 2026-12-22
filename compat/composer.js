@@ -75,6 +75,16 @@ globalThis.codexComposer = (() => {
       }
       if(node===boundary)break;
     }
+    // New drafts expose the local path on the project picker, a sibling of the editor.
+    const root=composerRoot(el);
+    const picker=root.querySelector('[data-chatgpt-project-picker]');
+    for(const trigger of picker?[picker]:root.querySelectorAll('button[aria-label][data-state]')){
+      const key=Object.keys(trigger).find(name=>name.startsWith('__reactFiber$'));
+      for(let fiber=trigger[key];fiber&&fiber.stateNode!==root;fiber=fiber.return){
+        const path=fiber.memoizedProps?.worktreeEnvironmentWorkspaceRoot;
+        if(typeof path==='string'&&path)return path;
+      }
+    }
     // React attaches the draft's workspace to components within this pane.
     for(const node of [el,composerRoot(el),boundary]){
       const key=Object.keys(node).find(name=>name.startsWith('__reactFiber$'));

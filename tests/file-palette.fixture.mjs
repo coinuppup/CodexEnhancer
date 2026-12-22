@@ -157,6 +157,17 @@ async function exercisePalette(){
     check(!q('.project-menu').hidden&&q('.restore')&&host.shadowRoot.querySelectorAll('.remove').length===1,'removed project remained in menu');
     q('.restore').click();(await take('restoreProjectFolders')).resolve(true);(await take('fileProjects')).resolve(catalog('/a'));(await folder()).resolve(page([file('latest','/a')],{folder:'/a'}));await tick();
     check(host.shadowRoot.querySelectorAll('.remove').length===2&&!q('.restore'),'restore did not recover menu');
+    q('.close').click();
+    const chip=document.createElement('button');
+    chip.dataset.chatgptProjectPicker='';
+    chip.__reactFiber$fixture={return:{memoizedProps:{worktreeEnvironmentWorkspaceRoot:'/b'}}};
+    side.append(chip);mount();launch.click();
+    const switched=await take('fileProjects');
+    check(switched.args.workspace==='/b','closed palette missed project picker change');
+    switched.resolve(catalog('/b'));
+    const switchedFolder=await folder();
+    check(switchedFolder.args.root==='/b','previous folder survived project switch');
+    switchedFolder.resolve(page());await tick();
     side.dataset.hostId='remote';mount();
     check(host.hidden&&launch.disabled&&launch.title,'remote composer offers local insertion');
   }finally{

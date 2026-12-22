@@ -71,13 +71,15 @@ function installComposerDrag(composer, signal, paletteRows) {
 
     const hostId=propsAt(tree,p=>p.hostId);
     if(hostId!=='local')return;
-    const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
     // Section and folder labels are localized. Only the host's mapping can
     // identify the file consistently in both Changed Files and All Files.
     const type=row.dataset.itemType;
     if(!['file','folder','directory'].includes(type))return;
+    const resolve=propsAt(tree,p=>typeof p.getTargetPath==='function'&&p.getTargetPath);
+    const paths=propsAt(tree,p=>p.targetPathByDisplayPath);
+    const mapPath=key=>resolve?.(key)??paths?.get?.(key);
     const key=row.dataset.itemPath;
-    const mapped=paths?.get?.(key)??(type!=='file'?paths?.get?.(key.replace(/\/$/,'')):null);
+    const mapped=mapPath(key)??(type!=='file'&&key.endsWith('/')?mapPath(key.slice(0,-1)):null);
     const data=pathReference(mapped,type==='file'?'file':'directory');
     if(data)return {node:row,data};
   }
@@ -255,9 +257,18 @@ function installComposerDrag(composer, signal, paletteRows) {
       if(ctl){ctl.view.focus();remember(editor,ctl);}
     }catch{report(editor);}
   }
+  function endNativeDrop(event,editor){
+    // We consume the payload in capture phase. Let host drop listeners finish
+    // their drag state with an empty payload, without adding the reference twice.
+    const target=event.composedPath().find(node=>node instanceof Element&&node.isConnected)||editor;
+    target.dispatchEvent(new DragEvent('drop',{
+      bubbles:true,composed:true,cancelable:true,dataTransfer:new DataTransfer()
+    }));
+  }
   function finish(event){
     const current=drag,dest=targetAt(event);
     clear();
+    if(current?.html)endNativeDrop(event,dest?.editor);
     const draft=dest&&current?.drafts.get(dest.editor);
     if(!draft||dest.id!==draft.id)return;
     if(current.palette&&(current.palette.hidden||!current.node.isConnected||paletteRows.get(current.node)?.path!==current.data.path))return;
@@ -317,6 +328,7 @@ function installComposerDrag(composer, signal, paletteRows) {
     const paths=dest&&nativePaths(e);
     if(paths?.length&&!drag?.html){
       e.preventDefault();e.stopImmediatePropagation();clear();
+      endNativeDrop(e,dest.editor);
       const caret=insertionPoint(dest.editor,controllerOf(dest.editor));
       for(const [index,path] of paths.entries())addReference(dest,path,index===0?caret:undefined);
       return;
