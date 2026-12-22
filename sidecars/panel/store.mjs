@@ -5,7 +5,8 @@ import {join, basename, resolve, sep} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {initial, consume, mergeTurnStats, publicSession} from './parser.mjs';
+import {initial, consume, publicSession} from './parser.mjs';
+import {mergeRollouts} from './resumed-usage.mjs';
 import {staticBase, composition, inventoryTree} from './composition.mjs';
 const exec = promisify(execFile);
 export class Store {
@@ -82,19 +83,13 @@ export class Store {
     const metadata=new Map(this.db.threads.map(row=>[row.id,row])), sessions=new Map();
     const byThread = new Map();
     for (const {state} of this.files.values()) {
-      const group = byThread.get(state.id);
-      if (!group) {
-        byThread.set(state.id, {state, rollouts:[state]});
-        continue;
-      }
-      group.rollouts.push(state);
-      // Keep the representative rollout for request and usage metrics.
-      if (state.requests >= group.state.requests) group.state = state;
+      if(!byThread.has(state.id))byThread.set(state.id,[]);
+      byThread.get(state.id).push(state);
     }
-    for (const [id, {state, rollouts}] of byThread) {
+    for (const [id, rollouts] of byThread) {
+      const state=mergeRollouts(rollouts);
       const meta = metadata.get(id);
       const session = publicSession(state);
-      if (rollouts.length > 1) Object.assign(session, mergeTurnStats(rollouts));
       sessions.set(id,{...session,cwd:state.cwd||meta?.cwd,title:meta?.title||state.title,
         model:state.model==='unknown'?(meta?.model||state.model):state.model, archived:!!meta?.archived, dataSource:'jsonl'});
     }

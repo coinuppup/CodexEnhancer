@@ -20,7 +20,7 @@ export function initial(id) {
   return { id, title: id, model: 'unknown', total: usage(), last: usage(), window: null,
     turns: 0, steps: 0, compactions: 0, requests: 0, trend: [], speeds: [], turnHistory: [], stepHistory: [], completedTurns: [],
     dailyModels: Object.create(null), cacheMissSurges:0, cacheMissSurgeTokens:0, quotaGroups:Object.create(null), toolCounts:Object.create(null), skillCounts:Object.create(null), stepCounts:Object.create(null), ttft:[], checkpoints:[], audit: [], weights: {}, days: {}, models: {}, quota: {}, malformed: 0, _turnIds: new Set(), _stepIds: new Set(),
-    _responses: new Set(), _activeTurns: new Map(), _currentTurn: null, _pendingMeter: null, _lastLegacySignature:null, _lastSample: null, _speedOutput: 0, _speedSeconds: 0 };
+    _samples: [], _turnMetrics: new Map(), _compactionIds: new Set(), _responses: new Set(), _activeTurns: new Map(), _currentTurn: null, _pendingMeter: null, _lastLegacySignature:null, _lastSample: null, _speedOutput: 0, _speedSeconds: 0 };
 }
 function turnFor(s, id) { return s._activeTurns.get(id || s._currentTurn); }
 function category(p) {
@@ -67,6 +67,7 @@ export function consume(s, r) {
     }
   }
   if (r.type === 'compacted' || r.type === 'response_item' && type === 'compaction') {
+    s._compactionIds.add(`${time}|${r.type}|${type}`);
     s.checkpoints.push({time,input:s.last.input_tokens,window:s.window});cap(s.checkpoints);
     s.compactions++; s.weights = {}; const turn = turnFor(s, turnId); if (turn) turn.compactions++;
   }
@@ -113,6 +114,9 @@ export function consume(s, r) {
       if (!duplicate) {
         s.sampledModel=s.model;s.last = last; s.total = total || add(s.total, last); s.requests++;
         s._lastSample = { signature, time }; const turn = turnFor(s, turnId);
+        // Keep compact request facts so resumed files can be merged without
+        // retaining prompts or adding cumulative snapshots together.
+        s._samples.push({time,turnId,responseId:p.response_id,usage:last,total,model:s.model,window:s.window});
         if (turn) { turn.usage = add(turn.usage, last); turn.requests++; turn.contextInput=last.input_tokens; turn.contextWindow=s.window; }
         s.trend.push({ time, turnId, input: last.input_tokens, delta: last.input_tokens - (s.trend.at(-1)?.input || 0), cached: last.cached_input_tokens, model: s.model }); cap(s.trend, 1000);
         const date = new Date(time);
@@ -131,6 +135,8 @@ export function consume(s, r) {
       if(Number.isFinite(p.time_to_first_token_ms) && p.time_to_first_token_ms>=0){s.ttft.push(p.time_to_first_token_ms/1000);cap(s.ttft);}
       const seconds = Number.isFinite(p.duration_ms) ? p.duration_ms / 1000 : (Date.parse(time) - turn.started) / 1000;
       const value = seconds > 0 ? turn.usage.output_tokens / seconds : null;
+      s._turnMetrics.set(turn.id,{time,turnId:turn.id,seconds,output:turn.usage.output_tokens,value,
+        ttft:Number.isFinite(p.time_to_first_token_ms)&&p.time_to_first_token_ms>=0?p.time_to_first_token_ms/1000:null});
       if (value !== null) { s.speeds.push({ time, turnId: turn.id, seconds, output: turn.usage.output_tokens, value }); cap(s.speeds); s._speedOutput += turn.usage.output_tokens; s._speedSeconds += seconds; }
       s.completedTurns.push({ ...turn, ended: time, seconds, speed: value, contextInput: turn.contextInput ?? s.last.input_tokens, contextWindow: turn.contextWindow ?? s.window,
         quota: structuredClone(s.quota), hitRate: turn.usage.input_tokens ? 100 * turn.usage.cached_input_tokens / turn.usage.input_tokens : 0 }); cap(s.completedTurns);
@@ -161,7 +167,10 @@ export function mergeTurnStats(rollouts) {
 
 export function publicSession(s) {
   const out = Object.fromEntries(Object.entries(s).filter(([key]) => !key.startsWith('_')));
-  out.hitRate = s.total.input_tokens ? 100 * s.total.cached_input_tokens / s.total.input_tokens : 0;
+  out.hitRate = s.total.input_tokens ? 100 * s.total.cached_input_tokens / s.total.input_tokens : null;
+  out.lastHitRate = s.last.input_tokens ? 100 * s.last.cached_input_tokens / s.last.input_tokens : null;
+  out.sampledTokens = Object.values(s.days).reduce((sum,n)=>sum+n,0);
+  out.historyTokens = Math.max(0,s.total.total_tokens-out.sampledTokens);
   out.speed = s.speeds.at(-1)?.value ?? null;
   out.averageSpeed = s._speedSeconds ? s._speedOutput / s._speedSeconds : null;
   return out;

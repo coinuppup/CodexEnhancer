@@ -107,13 +107,14 @@
      const turns=en?'turns':tw?'輪':'轮',week=en?'Wk':tw?'週':'周';
      const used=s?.window?Math.round(100*s.last.input_tokens/s.window):null;
      const {fiveHour:five,weekly}=globalThis.ceQuotaView.windows(s,account),remaining=w=>Math.round(100-w.used)+'%';
-     const amount=s?s.total.total_tokens+(s.agents||[]).reduce((sum,a)=>sum+a.tokens,0):null;
-     const rate=s?.groupHitRate??s?.hitRate;
+     const amount=s?.total.total_tokens??null;
+     const rate=s?.hitRate;
      const values={speed:[s?.speed?.toFixed(1)??'—',''],tokens:[short(amount),rate==null?'':rate.toFixed(1)+'%'],
        quota:[five?'5h '+remaining(five):weekly?week+' '+remaining(weekly):'—',five&&weekly?' · '+week+' '+remaining(weekly):''],
        context:[(used??'—')+'%',s?' · '+s.turns+' '+turns:'']};
      for(const [card,button] of indicators){
        const [main,extra]=values[card];const value=button.querySelector('.chip-value'),tail=button.querySelector('.chip-extra');
+       if(card==='tokens')button.title=en?'Current thread total · session average cache hit':tw?'目前對話累計 · 對話平均快取命中率':'当前对话累计 · 会话平均缓存命中率';
        if(value.textContent!==main)value.textContent=main;if(tail.textContent!==extra)tail.textContent=extra;
        const ring=button.querySelector('.usage-ring');
        if(ring)ring.style.setProperty('--fill',(card==='context'?used??0:100-(five?.used??weekly?.used??100))+'%');

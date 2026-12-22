@@ -65,11 +65,11 @@ export async function readAccountQuota(){
 }
 export function quotaReader(read=readAccountQuota,now=Date.now){
   let pending,cached,retryAfter=0;
-  return ()=>{
+  return ({force=false}={})=>{
     if(pending)return pending;
-    if(cached&&now()-cached.at<60000)return Promise.resolve(cached);
-    if(now()<retryAfter)return Promise.reject(Error('Codex quota read unavailable'));
-    pending=read().then(result=>(cached=result),error=>{retryAfter=now()+15000;throw error;}).finally(()=>{pending=null;});
+    if(!force&&cached&&now()-cached.at<60000)return Promise.resolve(cached);
+    if(!force&&now()<retryAfter)return Promise.reject(Error('Codex quota read unavailable'));
+    pending=Promise.resolve().then(read).then(result=>{retryAfter=0;return cached=result;},error=>{retryAfter=now()+15000;throw error;}).finally(()=>{pending=null;});
     return pending;
   };
 }

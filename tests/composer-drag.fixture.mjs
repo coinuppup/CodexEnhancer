@@ -185,7 +185,7 @@ export async function verifyComposerDrag(c, evaluate, currentId, otherProject) {
     await evaluate(panel+".querySelector('[data-dir]').click()");
     await waitFor(panel+".querySelector('[data-file]')?.textContent.includes('跨项目.md')");
     await evaluate(panel+".querySelector('[data-dir]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
-    await waitFor(panel+".querySelector('nav span').title.endsWith('/docs')");
+    await waitFor(panel+".querySelector('nav span').title.split(String.fromCharCode(92)).join('/').endsWith('/docs')");
     await drag('panel:.up');
     assert.deepEqual(await evaluate('fixtureDragNodes.at(-1).attrs'),{path:otherProject,fsPath:otherProject,label:otherProject,matchType:'directory'});
     await drag('panel:nav span');

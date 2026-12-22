@@ -31,15 +31,16 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
        <div class="speed-meta"><span>${t(26)}</span><span>${n(s.requests)} ${t(11)}</span></div></section>`;
    }
    if(tab==='tokens'){
-     const sum=(key,initial)=>(s.agents||[]).reduce((acc,item)=>acc+(item[key]||0),initial);
-     const input=sum('input',u.input_tokens),read=sum('cached',u.cached_input_tokens),write=sum('write',u.cache_write_input_tokens),output=sum('output',u.output_tokens);
-     const amounts=[read,Math.max(0,input-read-write),output],den=Math.max(1,input+output);
-     const meter=amounts.map((v,i)=>`<i id="cache-seg-${['read','miss','out'][i]}" style="width:${100*v/den}%"></i>`).join('');
-     return `<section id="cache-card"><div class="heading cache-hero"><div class="cache-hero-main"><div class="hero-label">${svg('cache')}${t(14)}</div><div class="cache-hero-value"><span class="cache-hero-total"><strong id="cache-coverage">${n(sum('tokens',u.total_tokens))}</strong><span class="speed-unit">toks</span></span><span class="rate-pill">${tr('缓存命中率','Cache hit','快取命中率')} · ${fmt(s.groupHitRate??s.hitRate)}%</span></div></div><div class="cache-meter">${meter}</div></div>
-       <dl class="stats-grid cache-stats">${amounts.map((v,i)=>cell([t(20),t(21),t(23)][i],short(v),'toks')).join('')}</dl>
-       ${write?row(t(22),short(write)):''}
+     const input=u.input_tokens,read=u.cached_input_tokens,write=u.cache_write_input_tokens,output=u.output_tokens;
+     const amounts=[read,Math.max(0,input-read-write),write,output],den=Math.max(1,input+output);
+     const meter=amounts.map((v,i)=>`<i id="cache-seg-${['read','miss','write','out'][i]}" title="${[t(20),t(21),t(22),t(23)][i]}: ${n(v)}" style="width:${100*v/den}%"></i>`).join('');
+     return `<section id="cache-card"><div class="heading cache-hero"><div class="cache-hero-main"><div class="hero-label">${svg('cache')}${t(14)}</div><div class="cache-hero-value"><span class="cache-hero-total"><strong id="cache-coverage">${n(u.total_tokens)}</strong><span class="speed-unit">toks</span></span><span class="rate-pill">${tr('会话平均命中率','Session cache hit','對話平均命中率')} · ${fmt(s.hitRate)}%</span></div></div><div class="cache-meter">${meter}</div></div>
+       <small>${tr('当前对话累计 · 子任务单列','Current thread total · subagents listed separately','目前對話累計 · 子任務另列')}</small>
+       <dl class="stats-grid cache-stats">${amounts.map((v,i)=>cell([t(20),t(21),t(22),t(23)][i],short(v),'toks')).join('')}</dl>
+       ${row(tr('最新请求命中率','Latest request cache hit','最新請求命中率'),fmt(s.lastHitRate)+'%')}
+       ${s.historyTokens?row(tr('未覆盖日期的历史用量','History without dated samples','未涵蓋日期的歷史用量'),n(s.historyTokens)):''}
        ${s.agents?.length?'<details class="breakdown-details"><summary>'+tr('子任务用量','Subagent usage','子任務用量')+'<strong>'+short(s.agents.reduce((a,x)=>a+x.tokens,0))+'</strong></summary>'+s.agents.map(x=>row(esc(x.title),short(x.tokens))).join('')+'</details>':''}
-       <div id="usage-entry"><div class="usage-summary"><div><div class="usage-label">${tr('今日用量','Today')}</div><strong>${short(s.todayTokens)}</strong></div><div><div class="usage-label">${tr('本月用量','This month')}</div><strong>${short(s.monthTokens)}</strong></div></div><button id="open-usage" data-action="dashboard">${tr('查看用量统计','View usage','查看用量統計')} ›</button></div></section>`;
+       <div id="usage-entry"><div class="usage-summary"><div><div class="usage-label">${tr('本机今日采样','Local today samples','本機今日取樣')}</div><strong>${short(s.todayTokens)}</strong></div><div><div class="usage-label">${tr('本机本月采样','Local month samples','本機本月取樣')}</div><strong>${short(s.monthTokens)}</strong></div></div><button id="open-usage" data-action="dashboard">${tr('查看用量统计','View usage','查看用量統計')} ›</button></div></section>`;
    }
 
  }
@@ -49,12 +50,12 @@ const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?
    const request=++quotaRequest;
    quotaState='loading';readAt=Date.now();if(tab==='quota'&&!root.hidden)render();
    try{
-     const next=await transport.call('quota');
+     const next=await transport.call('quota',{force});
      if(disposed||request!==quotaRequest)return;
      account=next;quotaState='ready';transport.updateStrip?.(session,account);
    }catch{
      if(disposed||request!==quotaRequest)return;
-     account=null;quotaState='error';transport.updateStrip?.(session,account);
+     quotaState='error';transport.updateStrip?.(session,account);
    }
    if(tab==='quota'&&!root.hidden)render();
  }

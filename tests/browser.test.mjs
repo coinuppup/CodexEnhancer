@@ -8,8 +8,11 @@ import test from 'node:test';import assert from 'node:assert/strict';import {spa
 const chrome=process.env.CE_BROWSER;
 test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{skip:!chrome,timeout:90000},async()=>{
  const profile=await mkdtemp(join(tmpdir(),'ce-browser-'));const id='01234567-1234-1234-1234-123456789012';const s={...publicSession(initial(id)),title:'Fixture session',composition:[]};s.window=258400;s.last.input_tokens=59400;s.turns=12;s.steps=2241;s.compactions=5;s.hitRate=97.8;s.model='gpt-6.1-sol';s.requests=880;s.composition=[{name:'User',percent:59.9,tokens:35580},{name:'Tool results',percent:15.8,tokens:9385},{name:'Tool schemas',percent:10.4,tokens:6178},{name:'Rules',percent:5.7,tokens:3386},{name:'Thinking',percent:4.2,tokens:2495},{name:'Answer',percent:4,tokens:2376}];s.trend=[{input:40000,delta:40000},{input:50000,delta:10000},{input:60000,delta:10000},{input:20000,delta:-40000},{input:25000,delta:5000}];s.completedTurns=[{id:'turn-1',answerIds:['answer-1'],usage:{input_tokens:100,output_tokens:20,total_tokens:120},requests:1,steps:3,compactions:0,seconds:10,speed:2,hitRate:50,model:'fixture',contextInput:100,contextWindow:1000}];s.quota={fiveHour:{used:25,reset:Math.floor(Date.now()/1000)+3600}};const store={snapshot:()=>({sessions:[{...s,id:'guardian',title:'Guardian review',model:'codex-auto-review'},s],days:{},models:{},usage:{scope:'local',today:'2026-12-02',firstDate:'2026-12-02',timeZone:'Asia/Shanghai',days:[{date:'2026-12-02',models:{fixture:{total:100,uncached:40,cacheRead:40,cacheWrite:0,output:20,requests:1}}}],models:['fixture'],requests:1,totalTokens:100,monthTokens:100,weekTokens:100,todayTokens:100},updated:'fixture'}),detail:x=>x===id?s:null};const server=createServer(store);await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;
+ s.total={input_tokens:1000,cached_input_tokens:600,cache_write_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200};
+ s.hitRate=60;s.lastHitRate=25;s.groupHitRate=99;
+ s.agents=[{id:'child',title:'Child',tokens:500,input:500,cached:500,write:0,output:0}];
  const fixture=http.createServer((req,res)=>res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(`<html><body style="margin:0;background:#f8f8f8;color:#202124;font:14px system-ui"><div id="app">Native host content</div><div data-includes-composer="true"><article data-turn-id="turn-1"><div data-message-id="answer-1">Answer</div></article><form style="position:fixed;bottom:20px;left:80px;right:80px;border:1px solid #ddd;border-radius:20px;padding:16px;background:#fafafa"><textarea aria-label="Composer" style="display:block;width:100%;height:65px;border:0;background:transparent"></textarea><div role="toolbar" style="display:flex;align-items:center"><span>＋　Codex　⌄</span></div></form></div></body></html>`));await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
- const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;
+ const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;const quotaOptions=[];
  try{
  let pages;for(let i=0;i<60;i++){try{pages=await(await fetch('http://127.0.0.1:19331/json/list')).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}assert.ok(pages?.length);
  ws=new WebSocket(pages[0].webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));const errors=[];c=new Connection(ws,e=>{if(e.method==='Runtime.exceptionThrown')errors.push(e.params.exceptionDetails.exception?.description||e.params.exceptionDetails.text);});await c.call('Runtime.enable');await c.call('Page.enable');
@@ -39,7 +42,7 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  const projectA=join(profile,'First project'),projectB=join(profile,'Other project');
  await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
  await mkdir(join(projectB,'experiments'));await writeFile(join(projectB,'experiments','results.csv'),'sample,value\nA,42');await writeFile(join(projectB,'README.md'),'example');
- await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async()=>({groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
+ await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async options=>(quotaOptions.push(options),{groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
  const quotaChip='document.querySelector("#codex-enhancer")?.shadowRoot.querySelector("[data-card=quota]")';
  await until(quotaChip+'?.textContent.includes("75%")');
  await evaluate('globalThis.__ceBrokenTransport=globalThis.__ceTransport;globalThis.__ceResolve=()=>{}');
@@ -158,6 +161,22 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
    assert.equal(await evaluate(pop+'.querySelectorAll("[data-action=settings]").length'),card==='context'?1:0);
    assert.equal(await evaluate(pop+'.querySelectorAll("[data-action^=locale]").length'),card==='context'?3:0);
    if(card==='context')await evaluate(pop+'.querySelector(\'[data-action="locale:en"]\').click()');
+   if(card==='tokens'){
+     assert.equal(await evaluate(pop+'.querySelector("#cache-coverage").textContent'),'1,200');
+     assert.match(await evaluate(pop+'.querySelector(".rate-pill").textContent'),/60\.0%/);
+     assert.match(await evaluate(pop+'.textContent'),/Latest request cache hit25\.0%/);
+     assert.equal(await evaluate(pop+'.querySelectorAll(".cache-meter i").length'),4);
+     assert.ok(Math.abs(await evaluate('[...'+pop+'.querySelectorAll(".cache-meter i")].reduce((n,e)=>n+parseFloat(e.style.width),0)')-100)<1e-3);
+     assert.ok(await evaluate(pop+'.querySelector("#cache-seg-write").getBoundingClientRect().width>0'));
+     assert.match(await evaluate(toolbar+'.querySelector("[data-card=tokens]").textContent'),/1\.2K60\.0%/);
+   }
+   if(card==='quota'){
+     const before=quotaOptions.length;
+     await evaluate(pop+'.querySelector("[data-action=quota]").click()');
+     await until(pop+'.querySelector("[data-action=quota]").disabled===false');
+     assert.equal(quotaOptions.length,before+1);
+     assert.deepEqual(quotaOptions.at(-1),{force:true});
+   }
  }
  assert.match(await evaluate('document.querySelector(".ce-turn-summary").textContent'),/Input .*Output .*Cache /);
  assert.equal(await evaluate('document.querySelector(".ce-turn-summary button,.ce-turn-summary details")'),null);
@@ -226,13 +245,14 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  if(process.env.CE_READER_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_READER_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}
  const csvPath=join(profile,'table.csv');await writeFile(csvPath,'name,value\nCodex,42\n');
  const fileInput=await c.call('Runtime.evaluate',{expression:'document.getElementById("file")'});await c.call('DOM.setFileInputFiles',{files:[csvPath],objectId:fileInput.result.objectId});await until('document.querySelector("#office table")?.textContent.includes("42")');
- const docxPath=join(profile,'sample.docx');execFileSync('python3',['-c',`import zipfile,sys
+ const python=process.platform==='win32'?'py':'python3',pythonArgs=process.platform==='win32'?['-3']:[];
+ const docxPath=join(profile,'sample.docx');execFileSync(python,[...pythonArgs,'-c',`import zipfile,sys
 with zipfile.ZipFile(sys.argv[1],'w') as z:
  z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
  z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
  z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Codex DOCX verification</w:t></w:r></w:p></w:body></w:document>')`,docxPath]);
  await c.call('DOM.setFileInputFiles',{files:[docxPath],objectId:fileInput.result.objectId});await until('document.getElementById("office").textContent.includes("DOCX verification")');
- const pptxPath=join(profile,'sample.pptx');execFileSync('python3',['-c',`import zipfile,sys
+ const pptxPath=join(profile,'sample.pptx');execFileSync(python,[...pythonArgs,'-c',`import zipfile,sys
 with zipfile.ZipFile(sys.argv[1],'w') as z:
  z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>')
  z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>')

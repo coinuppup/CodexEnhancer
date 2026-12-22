@@ -88,7 +88,7 @@ export async function startRuntime(store,{port=9229,roots=[],grantDocument=null,
       }
     }
     else if(q.method==='openDocument'){if(!grantDocument)throw new Error('Document reader unavailable');data=await grantDocument(q.args?.path,roots,granted);}
-    else if(q.method==='quota')data=await loadQuota();
+    else if(q.method==='quota')data=await loadQuota({force:q.args?.force===true});
     else throw new Error('Unknown method');
     await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},${JSON.stringify(data??null)},null)`,contextId:e.params.executionContextId});
    }catch(error){if(q?.id)await c.call('Runtime.evaluate',{expression:`globalThis.__ceResolve?.(${JSON.stringify(q.id)},null,${JSON.stringify(error.message)})`,contextId:e.params.executionContextId}).catch(()=>{});}});
