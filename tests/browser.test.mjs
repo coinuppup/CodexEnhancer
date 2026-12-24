@@ -187,6 +187,17 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=quota]").click()');
  await until(pop+'.textContent.includes("2 张可用")');
  const countdown=await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent');await until(`document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent!==${JSON.stringify(countdown)}`);
+ await evaluate(pop+'.querySelector("[data-quota-bar-mode=used]").click();'+pop+'.querySelector("[data-quota-reset-mode=exact]").click()');
+ const quotaLayout=`(()=>{const panel=${pop}.querySelector('section'),row=panel.querySelector('.quota-controls-row');return {width:panel.offsetWidth,overflow:row.scrollWidth>row.clientWidth,rows:new Set([...row.querySelectorAll('.segmented-options')].map(el=>el.getBoundingClientRect().top)).size};})()`;
+ assert.deepEqual(await evaluate(quotaLayout),{width:420,overflow:false,rows:1});
+ await c.call('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false});
+ assert.deepEqual(await evaluate(quotaLayout),{width:296,overflow:false,rows:2});
+ await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
+ await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));'+quotaChip+'.dispatchEvent(new PointerEvent("pointerover",{bubbles:true}))');
+ await until(pop+'.querySelector(".inline-popover[data-card=quota]:not([hidden])")');
+ await evaluate(pop+'.querySelector("[data-open-settings=quotaDisplay]").click();'+pop+'.querySelector(".inline-popover").dispatchEvent(new PointerEvent("pointerleave"))');
+ await new Promise(resolve=>setTimeout(resolve,400));
+ assert.equal(await evaluate(pop+'.querySelector(".inline-popover:not([hidden]) .inline-settings")!==null'),true);
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=drawer]").click()');
  await new Promise(r=>setTimeout(r,5100));assert.equal(await evaluate('!!document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("#drawer")'),true);
  await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=drawer]").click()');
@@ -196,9 +207,12 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  assert.ok(bounds.width<=412&&bounds.left>=0&&bounds.right<=1280&&bounds.bottom<=bounds.anchor);
  if(process.env.CE_INLINE_SCREENSHOT){const screenshot=await c.call('Page.captureScreenshot',{format:'png'});await writeFile(process.env.CE_INLINE_SCREENSHOT,Buffer.from(screenshot.data,'base64'));}
  await evaluate('document.body.style.background="#17191d";document.querySelector("form").style.background="#232529"');await until('document.querySelector("#codex-enhancer-overlay").dataset.theme==="dark"');
+ const surfaces=`(()=>{const panel=getComputedStyle(${pop}.querySelector('section'));return [panel.backgroundColor,panel.opacity,getComputedStyle(${toolbar}.querySelector('.strip')).backgroundColor];})()`;
+ assert.deepEqual(await evaluate(surfaces),['rgb(21, 21, 21)','1','rgba(0, 0, 0, 0)']);
  await c.call('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:false});await new Promise(resolve=>setTimeout(resolve,150));assert.equal(await evaluate('(()=>{const r=document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("section").getBoundingClientRect();return r.left>=0&&r.right<=375&&r.top>=0&&r.bottom<=812})()'),true);
  await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
  await evaluate('document.body.style.background="#f8f8f8";document.querySelector("form").style.background="#fafafa"');await until('document.querySelector("#codex-enhancer-overlay").dataset.theme==="light"');
+ assert.deepEqual(await evaluate(surfaces),['rgb(255, 255, 255)','1','rgba(0, 0, 0, 0)']);
  await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=bars]").click()');assert.ok(await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector(".composition-list")'));
  await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=Delta]").click()');
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=speed]").click()');assert.ok((await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.textContent')).includes('tok/s'));
@@ -216,6 +230,16 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await until('document.querySelector("#codex-enhancer")?.nextElementSibling?.querySelector("[data-composer-navigation-target=reasoning]")');
  const aligned=await evaluate(`(()=>{const r=document.querySelector('#codex-enhancer').getBoundingClientRect(),m=document.querySelector('[data-composer-navigation-target="reasoning"]').getBoundingClientRect();return {gap:m.left-r.right,onSameRow:r.top<m.bottom&&m.top<r.bottom};})()`);
  assert.ok(aligned.onSameRow&&aligned.gap>=-1&&aligned.gap<=12);
+ await evaluate(`(()=>{const line=document.querySelector('#codex-enhancer').parentElement;
+   Object.assign(line.style,{justifyContent:'flex-end',alignItems:'center',gap:'4px'});
+   const ring=document.createElement('span');ring.id='native-context';
+   ring.innerHTML='<span role="img" aria-label="上下文用量：13%" data-state="closed"><svg width="12" height="12"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-dashoffset="87"/></svg></span>';
+   const hidden=ring.cloneNode(true);hidden.id='hidden-native-context';hidden.hidden=true;
+   line.prepend(ring,hidden);globalThis.__ceReconcile();
+ })()`);
+ assert.equal(await evaluate(`(()=>{const host=document.querySelector('#codex-enhancer'),ring=document.querySelector('#native-context');
+   return host.nextElementSibling===ring&&ring.getBoundingClientRect().left>=host.getBoundingClientRect().right;
+ })()`),true);
  assert.equal(await evaluate('__ceTransport.currentId()'),id);
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=context]").click();document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=dashboard]").click()');
  await until(drawer+'?.querySelector(".session-picker select")?.value==='+JSON.stringify(id));

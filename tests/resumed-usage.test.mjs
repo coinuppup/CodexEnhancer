@@ -56,6 +56,24 @@ test('zero input has an unknown hit rate rather than an observed cache miss',()=
   assert.equal(store.detail('thread').lastHitRate,null);
 });
 
+test('resumed request logs and costs include unique samples from both rollouts',()=>{
+  const store=new Store(tmpdir()),first=initial('thread'),resumed=initial('thread');
+  first.model=resumed.model='gpt-5.4';
+  sample(first,'long',1,amount(300000,0,0));
+  sample(resumed,'long',1,amount(300000,0,0));
+  consume(resumed,{type:'token_usage_record',timestamp:'2026-12-01T00:02:00Z',
+    payload:{response_id:'short',usage:amount(1000,0,0),duration_ms:1500,time_to_first_token_ms:500}});
+  store.files.set('first',{state:first});
+  store.files.set('resumed',{state:resumed});
+  const session=store.detail('thread');
+  assert.equal(session.estimatedCost.pricedRequests,2);
+  assert.equal(session.estimatedCost.totalUsd,1.5025);
+  const rows=store.requestLogs({scope:'session',sessionId:'thread'}).items;
+  assert.deepEqual(rows.map(row=>row.id),['short','long']);
+  assert.equal(rows[0].durationMs,1500);
+  assert.equal(rows[0].ttftMs,500);
+});
+
 test('request-only counters and a turn spanning files merge without adding inherited snapshots',()=>{
   const store=new Store(tmpdir()),a=initial('thread'),b=initial('thread');
   const event=(s,type,payload,time)=>consume(s,{type,payload,timestamp:time});

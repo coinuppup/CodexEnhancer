@@ -71,3 +71,54 @@ test('native SQLite loads Unicode metadata read-only and keeps missing tables em
     assert.deepEqual(await readFile(file),before);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('weekly forecast scales with dailyWorkHours and emits paceBadge + cycleRemaining',()=>{
+  const base=Date.UTC(2026,11,10,8,0,0);
+  // 2 days elapsed out of 7-day window (5 days left), 35% used.
+  const win={used:35,minutes:10080,reset:base/1000+5*86400};
+  const f24=renderer.ceQuotaForecast.forecast(win,base,base,{dailyWorkHours:24});
+  assert.equal(f24.status,'early');
+  assert.equal(f24.paceBadge,'runs-out-early');
+  assert.ok(f24.cycleRemaining>0.7&&f24.cycleRemaining<0.73);
+  // With 8h/day work hours, 2 full days elapsed = 16 work hours, 5 days left = 40 work hours -> same ratio on whole days,
+  // test mid-day (elapsed 1.25 days = 1 day + 6h): at 8h/day, effElapsed = 8+6 = 14h vs wall 30h -> slower projected burn!
+  const midWin={used:25,minutes:10080,reset:base/1000+5.75*86400};
+  const mid24=renderer.ceQuotaForecast.forecast(midWin,base,base,{dailyWorkHours:24});
+  const mid8=renderer.ceQuotaForecast.forecast(midWin,base,base,{dailyWorkHours:8});
+  assert.ok(mid8.projected<mid24.projected,'8h/day scales active work hours differently from 24h wall clock');
+  const comfortable=renderer.ceQuotaForecast.forecast({used:10,minutes:10080,reset:base/1000+3.5*86400},base,base);
+  assert.equal(comfortable.paceBadge,'comfortable');
+  const tight=renderer.ceQuotaForecast.forecast({used:45,minutes:10080,reset:base/1000+3.5*86400},base,base);
+  assert.equal(tight.paceBadge,'tight');
+});
+
+test('dual-half-ring ringView supports 5h+weekly dual mode, weekly-only fallback, and independent severity',()=>{
+  const dual=renderer.ceQuotaForecast.ringView({fiveHour:{used:92,minutes:300},weekly:{used:20,minutes:10080}},'both');
+  assert.equal(dual.dual,true);
+  assert.equal(dual.fiveLevel,'danger');
+  assert.equal(dual.weekLevel,'ok');
+  const weekOnly=renderer.ceQuotaForecast.ringView({weekly:{used:80,minutes:10080}},'both');
+  assert.equal(weekOnly.dual,false);
+  assert.equal(weekOnly.show,'weekly');
+  assert.equal(weekOnly.weekLevel,'warn');
+});
+
+test('quota view renders [Left | Used], .track-pace hairline, linked reset-time/TZ controls, forecast toggle, and degraded banner',()=>{
+  const group={limitName:'Codex',limitId:'codex',primary,secondary:weekly};
+  const data={...accountSnapshot({rateLimits:group},now),degraded:true,error:'CLI timeout'};
+  // Countdown mode: TZ toggle must NOT appear
+  const htmlCountdown=renderer.ceQuotaView.render(null,data,'zh','ready',true,now,{barMode:'used',resetMode:'countdown',resetTz:'auto',showForecast:true});
+  assert.match(htmlCountdown,/quota-degraded/);
+  assert.match(htmlCountdown,/CLI timeout/);
+  assert.match(htmlCountdown,/track-pace/);
+  assert.match(htmlCountdown,/data-quota-bar-mode="used" aria-pressed="true"/);
+  assert.match(htmlCountdown,/75%/);
+  assert.doesNotMatch(htmlCountdown,/data-quota-reset-tz/);
+  // Exact mode + China TZ: TZ toggle appears, no UTC+8 clutter
+  const htmlExact=renderer.ceQuotaView.render(null,data,'en','ready',true,now,{barMode:'remaining',resetMode:'exact',resetTz:'china',showForecast:false});
+  assert.match(htmlExact,/data-quota-reset-tz="china" aria-pressed="true"/);
+  assert.doesNotMatch(htmlExact,/UTC\+8/);
+  // When showForecast is false, no duplicate countdown or quota-estimate below bar
+  assert.doesNotMatch(htmlExact,/quota-estimate/);
+  assert.doesNotMatch(htmlExact,/quota-reset-exact/);
+});
