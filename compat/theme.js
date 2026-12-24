@@ -334,32 +334,6 @@
     }),
   });
 
-  function resolveCacheHitColor(pct, prefs = {}, themeMode = 'dark') {
-    const dark = themeMode !== 'light';
-    const barColors = prefs && typeof prefs === 'object' && prefs.barColors && typeof prefs.barColors === 'object'
-      ? prefs.barColors
-      : {};
-    const muted = dark ? '#adb2ba' : '#596575';
-    if (typeof pct !== 'number' || !Number.isFinite(pct)) return muted;
-
-    if (prefs && prefs.cacheHitTiers === true) {
-      if (pct >= 90) return normalizeHex(barColors.cacheHitHigh) || (dark ? '#4ade80' : '#15803d');
-      if (pct >= 80) return normalizeHex(barColors.cacheHitMid) || (dark ? '#60a5fa' : '#2563eb');
-      if (pct >= 70) return normalizeHex(barColors.cacheHitLow) || (dark ? '#fbbf24' : '#b45309');
-      return normalizeHex(barColors.cacheHitCold) || (dark ? '#94a3b8' : '#64748b');
-    }
-
-    const custom = normalizeHex(barColors.cacheHit);
-    if (custom) return custom;
-    if (pct >= 70) {
-      if (prefs && prefs.cacheHitTone === 'semantic') {
-        return dark ? '#8bb19b' : '#347451';
-      }
-      return dark ? '#85a8ff' : '#315fc4';
-    }
-    return muted;
-  }
-
   function resolveTargetElement(rootEl) {
     if (!rootEl) return null;
     if (rootEl.host && rootEl.host.style) return rootEl.host;
@@ -434,7 +408,7 @@
     };
   }
 
-  function applyPanelAppearance(rootEl, { panelTheme = 'host', panelWallpaper = null, hostTheme = 'dark', wallpaperUrl = null } = {}) {
+  function applyPanelAppearance(rootEl, { panelTheme = 'host', panelWallpaper = null, hostTheme = 'dark', wallpaperUrl = null, inheritHost = false } = {}) {
     const target = resolveTargetElement(rootEl);
     if (!target || !target.style) return null;
 
@@ -506,9 +480,29 @@
       '--accent': tokens.accent,
       '--surface': tokens.control,
     };
+    if (inheritHost && themeKey === 'host') {
+      const nativeGroups = {
+        '--color-token-bg-primary': ['--pulse-page', '--pulse-surface', '--pulse-background'],
+        '--color-token-dropdown-background': ['--pulse-panel', '--pulse-card', '--pulse-card-end', '--panel'],
+        '--color-token-border-default': ['--pulse-border', '--pulse-separator', '--pulse-track', '--line'],
+        '--color-token-interactive-bg-secondary-hover': ['--pulse-hover', '--pulse-control', '--surface'],
+        '--color-token-text-primary': ['--pulse-text', '--pulse-foreground'],
+        '--color-token-text-secondary': ['--pulse-muted', '--pulse-subtle', '--muted'],
+        '--color-text-accent': ['--pulse-accent', '--accent'],
+        '--app-color-accent-green': ['--pulse-success'],
+        '--app-color-accent-orange': ['--pulse-warning'],
+        '--app-color-accent-red': ['--pulse-danger'],
+      };
+      for (const [native, properties] of Object.entries(nativeGroups)) {
+        for (const property of properties) vars[property] = `var(${native}, ${vars[property]})`;
+      }
+    }
     for (const [prop, val] of Object.entries(vars)) {
       setOrRemoveVar(target.style, prop, val);
     }
+    setOrRemoveVar(target.style, '--pulse-font', inheritHost && themeKey === 'host'
+      ? 'var(--font-sans, Inter, system-ui, sans-serif)'
+      : null);
     applySegColors(target, effectiveMode);
 
     const wp = normalizeWallpaperConfig(panelWallpaper);
@@ -576,7 +570,6 @@
     contrastRatio,
     ensureReadableColor,
     pickReadableAccent,
-    resolveCacheHitColor,
     applyBarColors,
     applySegColors,
     applyPanelAppearance,

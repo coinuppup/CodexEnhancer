@@ -394,17 +394,6 @@ test('theme.js: vm.Script compile, 6 themes, 4 pure-CSS wallpapers, contrast & a
   assert.equal(theme.pickReadableAccent('#404754', ['#1a1c22', '#22252d'], '#85a8ff'), '#85a8ff');
   assert.equal(theme.pickReadableAccent('#7aa2f7', ['#161822', '#212536'], '#85a8ff'), '#7aa2f7');
 
-  // Cache hit color tiers
-  assert.equal(theme.resolveCacheHitColor(95, { cacheHitTiers: true, barColors: { cacheHitHigh: '#11cc44' } }), '#11cc44');
-  assert.equal(theme.resolveCacheHitColor(85, { cacheHitTiers: true, barColors: { cacheHitMid: '#2288ff' } }), '#2288ff');
-  assert.equal(theme.resolveCacheHitColor(75, { cacheHitTiers: true, barColors: { cacheHitLow: '#ee9900' } }), '#ee9900');
-  assert.equal(theme.resolveCacheHitColor(50, { cacheHitTiers: true, barColors: { cacheHitCold: '#778899' } }), '#778899');
-  assert.notEqual(
-    theme.resolveCacheHitColor(85, { cacheHitTiers: false, cacheHitTone: 'semantic' }),
-    theme.resolveCacheHitColor(85, { cacheHitTiers: false, cacheHitTone: 'accent' })
-  );
-
-  // applyBarColors + applyPanelAppearance on standalone element and ShadowRoot host
   const { FakeElement } = createFakeDom();
   const root = new FakeElement('html');
   theme.applyBarColors(root, { barColors: { speed: '#ff8800', quota: '#00cc88' } }, 'dark');

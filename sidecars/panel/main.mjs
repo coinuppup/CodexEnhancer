@@ -23,9 +23,13 @@ const port = Number(process.env.CE_PORT || 18923);
 store.build = await buildId();
 store.cdpPort = Number(process.env.CE_CDP_PORT || 9229);
 
-const loadQuota = quotaReader(readAccountQuota, Date.now, {
+const readQuota = quotaReader(readAccountQuota, Date.now, {
   snapshotStore: quotaSnapshots,
   getAccountId: () => store.activeAccountId(),
+});
+const loadQuota = async options => ({
+  ...await readQuota(options),
+  dailyWorkHours: store.quotaWorkHours(),
 });
 
 const server = createServer(store, { wallpaperStore });

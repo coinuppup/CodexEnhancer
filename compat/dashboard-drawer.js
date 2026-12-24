@@ -21,6 +21,7 @@ globalThis.installCodexDashboardDrawer = transport => {
       panelTheme,
       panelWallpaper,
       hostTheme,
+      inheritHost: (transport.options?.theme || 'auto') === 'auto',
       wallpaperUrl: wallpaperUrl || targetHost.dataset.ceWallpaperUrl || null,
     });
   }

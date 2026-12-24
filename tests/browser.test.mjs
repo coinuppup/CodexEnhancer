@@ -12,7 +12,7 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  s.hitRate=60;s.lastHitRate=25;s.groupHitRate=99;
  s.agents=[{id:'child',title:'Child',tokens:500,input:500,cached:500,write:0,output:0}];
  const fixture=http.createServer((req,res)=>res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(`<html><body style="margin:0;background:#f8f8f8;color:#202124;font:14px system-ui"><div id="app">Native host content</div><div data-includes-composer="true"><article data-turn-id="turn-1"><div data-message-id="answer-1">Answer</div></article><form style="position:fixed;bottom:20px;left:80px;right:80px;border:1px solid #ddd;border-radius:20px;padding:16px;background:#fafafa"><textarea aria-label="Composer" style="display:block;width:100%;height:65px;border:0;background:transparent"></textarea><div role="toolbar" style="display:flex;align-items:center"><span>＋　Codex　⌄</span></div></form></div></body></html>`));await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
- const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;const quotaOptions=[];
+ const child=spawn(chrome,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=19331','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});let c,ws,stop;const quotaOptions=[];let liveReads=0;
  try{
  let pages;for(let i=0;i<60;i++){try{pages=await(await fetch('http://127.0.0.1:19331/json/list')).json();break;}catch{await new Promise(r=>setTimeout(r,200));}}assert.ok(pages?.length);
  ws=new WebSocket(pages[0].webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));const errors=[];c=new Connection(ws,e=>{if(e.method==='Runtime.exceptionThrown')errors.push(e.params.exceptionDetails.exception?.description||e.params.exceptionDetails.text);});await c.call('Runtime.enable');await c.call('Page.enable');
@@ -42,9 +42,18 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  const projectA=join(profile,'First project'),projectB=join(profile,'Other project');
  await Promise.all([mkdir(projectA),mkdir(projectB)]);await mkdir(join(projectB,'docs'));await writeFile(join(projectB,'docs','跨项目.md'),'example');
  await mkdir(join(projectB,'experiments'));await writeFile(join(projectB,'experiments','results.csv'),'sample,value\nA,42');await writeFile(join(projectB,'README.md'),'example');
- await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async options=>(quotaOptions.push(options),{groups:[{name:'Codex',windows:s.quota}],at:Date.now(),resetCards:{count:2,details:null}}),preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
+ await c.call('Page.navigate',{url:`http://127.0.0.1:${fixture.address().port}/${id}`});await new Promise(r=>setTimeout(r,200));stop=await startRuntime(store,{files:projectFiles({home:profile,roots:[projectA,projectB]}),loadQuota:async options=>(quotaOptions.push(options),{groups:[{name:'Codex',windows:{...s.quota,weekly:{used:25,minutes:10080,reset:Math.floor(Date.now()/1000)+345600}}}],at:Date.now(),resetCards:{count:2,details:null},dailyWorkHours:6}),liveSessions:async()=>{liveReads++;return {runningCount:0,sessions:[]};},preferenceFile:join(profile,'prefs.json'),port:19331,hostOrigin:'http://127.0.0.1:'+fixture.address().port,panelPort:port,grantDocument:server.grantDocument});await new Promise(r=>setTimeout(r,700));assert.equal(await evaluate('document.querySelectorAll("#codex-enhancer").length'),1);assert.equal(await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelectorAll("[data-card]").length'),4);
  const quotaChip='document.querySelector("#codex-enhancer")?.shadowRoot.querySelector("[data-card=quota]")';
  await until(quotaChip+'?.textContent.includes("75%")');
+ await evaluate(`(()=>{const heading=document.createElement('header');heading.style.cssText='display:flex;width:180px;height:40px';document.body.prepend(heading);
+   __ceTransport.options.update({barPlacement:'topbar'});
+ })()`);
+ await until('document.querySelector("header>#codex-enhancer")');
+ assert.equal(await evaluate(`(()=>{const host=document.querySelector('header>#codex-enhancer'),strip=host.shadowRoot.querySelector('.strip');
+   return strip.dataset.density!=='full'&&host.getBoundingClientRect().right<=host.parentElement.getBoundingClientRect().right+1;})()`),true);
+ await evaluate("document.querySelector('header').style.width='600px'");
+ await until('document.querySelector("#codex-enhancer").shadowRoot.querySelector(".strip").dataset.density==="full"');
+ await evaluate("__ceTransport.options.update({barPlacement:'inline'});document.querySelector('header').remove()");
  await evaluate('globalThis.__ceBrokenTransport=globalThis.__ceTransport;globalThis.__ceResolve=()=>{}');
  await until('globalThis.__ceTransport && globalThis.__ceTransport!==globalThis.__ceBrokenTransport');
  await until(quotaChip+'?.textContent.includes("75%")');
@@ -75,6 +84,19 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
    await until('Array.from(document.querySelectorAll("[data-ce-file-palette]")).some(host=>!host.hidden&&host.shadowRoot.querySelector("nav span").title==='+JSON.stringify(projectB)+')');
    await evaluate('document.querySelector("#parallel-conversation textarea").focus()');
    assert.deepEqual(await evaluate('__ceMountState()'),{visible:2,mounted:2});
+   await evaluate(sideStrip+'.shadowRoot.querySelector("[data-card=quota]").click()');
+   assert.equal(await evaluate(`(()=>{const pane=document.querySelector('#parallel-conversation').getBoundingClientRect();
+     const card=document.querySelector('[data-ce-overlay]:not(#codex-enhancer-overlay)').shadowRoot.querySelector('.inline-popover').getBoundingClientRect();
+     return card.width===336&&card.left>=pane.left+11&&card.right<=pane.right-11;
+   })()`),true);
+   await evaluate("document.querySelector('#parallel-conversation').hidden=true;document.querySelector('form').hidden=true;__ceReconcile()");
+   await until('__ceMountState().visible===0');
+   const beforePark=liveReads;
+   await new Promise(r=>setTimeout(r,8500));
+   assert.equal(liveReads,beforePark);
+   await evaluate("document.querySelector('form').hidden=false;document.querySelector('#parallel-conversation').hidden=false;__ceReconcile()");
+   await until('__ceMountState().mounted===2');
+   assert.equal(liveReads,beforePark+1);
  }finally{
    store.detail=savedDetail;
    await evaluate(`(()=>{document.querySelector('#parallel-conversation')?.remove();
@@ -186,6 +208,7 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  assert.equal(await evaluate('document.querySelectorAll(".ce-turn-summary").length'),1);assert.equal(await evaluate('!!document.querySelector("#codex-enhancer").shadowRoot.querySelector(".strip [data-reader]")'),false); assert.equal(await evaluate('document.getElementById("app").textContent'),'Native host content');
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=quota]").click()');
  await until(pop+'.textContent.includes("2 张可用")');
+ assert.match(await evaluate(pop+'.textContent'),/按日均.*6/);
  const countdown=await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent');await until(`document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-reset]").textContent!==${JSON.stringify(countdown)}`);
  await evaluate(pop+'.querySelector("[data-quota-bar-mode=used]").click();'+pop+'.querySelector("[data-quota-reset-mode=exact]").click()');
  const quotaLayout=`(()=>{const panel=${pop}.querySelector('section'),row=panel.querySelector('.quota-controls-row');return {width:panel.offsetWidth,overflow:row.scrollWidth>row.clientWidth,rows:new Set([...row.querySelectorAll('.segmented-options')].map(el=>el.getBoundingClientRect().top)).size};})()`;
@@ -213,9 +236,26 @@ test('real browser: panel views, mobile, CDP binding, reinjection and cleanup',{
  await c.call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
  await evaluate('document.body.style.background="#f8f8f8";document.querySelector("form").style.background="#fafafa"');await until('document.querySelector("#codex-enhancer-overlay").dataset.theme==="light"');
  assert.deepEqual(await evaluate(surfaces),['rgb(255, 255, 255)','1','rgba(0, 0, 0, 0)']);
+ await evaluate(`document.documentElement.style.setProperty('--color-token-bg-primary','rgba(12, 34, 56, 0.5)');
+   document.documentElement.style.setProperty('--color-text-accent','#987654');`);
+ assert.match(await evaluate(`getComputedStyle(${pop}.querySelector('section')).backgroundImage`),/rgba\(12, 34, 56, 0\.5\)/);
+ assert.equal(await evaluate(`getComputedStyle(${pop}.querySelector('section')).backgroundColor`),'rgb(255, 255, 255)');
+ assert.equal(await evaluate(`getComputedStyle(${pop}.querySelector('section')).getPropertyValue('--pulse-accent').trim()`),'#987654');
+ const cacheColor=`getComputedStyle(${toolbar}.querySelector('[data-card=tokens] .chip-extra')).color`;
+ assert.equal(await evaluate(cacheColor),'rgb(152, 118, 84)');
+ await evaluate(`__ceTransport.options.update({barColors:{cacheHit:'#416387'}})`);
+ assert.equal(await evaluate(cacheColor),'rgb(65, 99, 135)');
+ await evaluate(`__ceTransport.options.update({barColors:{}})`);
+ assert.equal(await evaluate(cacheColor),'rgb(152, 118, 84)');
  await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=bars]").click()');assert.ok(await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector(".composition-list")'));
  await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("[data-action=Delta]").click()');
  await evaluate('document.querySelector("#codex-enhancer").shadowRoot.querySelector("[data-card=speed]").click()');assert.ok((await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.textContent')).includes('tok/s'));
+ await evaluate(pop+'.querySelector("[data-open-settings=speedStyle]").click()');
+ await until(pop+'.querySelector(".inline-settings select")');
+ await evaluate(`(()=>{window.ceFocusedSelect=${pop}.querySelector('.inline-settings select');ceFocusedSelect.focus();})()`);
+ await new Promise(resolve=>setTimeout(resolve,4300));
+ assert.equal(await evaluate(pop+'.activeElement===window.ceFocusedSelect && window.ceFocusedSelect.isConnected'),true);
+ await evaluate("delete window.ceFocusedSelect;document.documentElement.style.removeProperty('--color-token-bg-primary');document.documentElement.style.removeProperty('--color-text-accent')");
  await evaluate('document.body.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}))');assert.equal(await evaluate('document.querySelector("#codex-enhancer-overlay").shadowRoot.querySelector("section").hidden'),true);
  // A retained desktop chat has a static URL and several mounted editors.
  await evaluate(`history.replaceState({},'', '/index.html');

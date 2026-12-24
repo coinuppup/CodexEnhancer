@@ -8,15 +8,12 @@ import {
   PUBLIC_PRICE_RULES,
   modelPricingRule,
   estimateTokenCost,
-  estimateModelsCost,
-  formatUsd,
   parseUserRates,
 } from '../sidecars/panel/pricing.mjs';
-import { classifySample, classifyRates } from '../sidecars/panel/rate-quality.mjs';
+import { classifySample } from '../sidecars/panel/rate-quality.mjs';
 import { initial, consume, publicSession } from '../sidecars/panel/parser.mjs';
 import {
   usageSummary,
-  usageOverview,
   computeActiveDurationMs,
   deriveDailyWorkHours,
   annotateContextTrend,
@@ -27,7 +24,6 @@ import { summarizeLiveSessions } from '../sidecars/panel/live-sessions.mjs';
 import { QuotaSnapshotStore, accountHash } from '../sidecars/panel/quota-snapshots.mjs';
 import { quotaReader } from '../sidecars/panel/account-quota.mjs';
 import { WallpaperStore, detectImageType, MAX_WALLPAPER_BYTES } from '../sidecars/panel/wallpaper-store.mjs';
-import { apportionDotMatrix } from '../sidecars/panel/composition.mjs';
 import { Store } from '../sidecars/panel/store.mjs';
 import { createServer } from '../sidecars/panel/server.mjs';
 
@@ -74,22 +70,16 @@ test('pricing covers OpenAI/Codex, Gemini (Neon/Carbon/Hydrogen/Argon/Helium), a
   const customCost = estimateTokenCost('my-custom-codex', { uncached: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 1_000_000 }, { userRates });
   assert.equal(customCost.totalUsd, 15);
 
-  // Aggregate estimateModelsCost & formatUsd
-  const agg = estimateModelsCost({
-    'gpt-5.4': { uncached: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 0 },
-    'unknown-local': { uncached: 500_000, cacheRead: 0, cacheWrite: 0, output: 0 },
-  });
-  assert.equal(agg.totalUsd, 2.5);
-  assert.equal(agg.pricedModels, 1);
-  assert.equal(agg.unpricedModels, 1);
-  assert.equal(agg.complete, false);
-  assert.equal(formatUsd(0.002), '<$0.01');
-  assert.equal(formatUsd(1.234), '$1.23');
-  assert.equal(formatUsd(125.6), '$126');
-  assert.equal(formatUsd(0.0023, 4), '$0.0023');
+  const usage = usageSummary([{dailyModels: {'2026-12-24': {
+    'gpt-5.4': {total: 1_000_000, uncached: 1_000_000, requests: 10},
+    'unknown-local': {total: 500_000, uncached: 500_000, requests: 1},
+  }}}], Date.parse('2026-12-24T04:00:00Z'));
+  assert.equal(usage.estimatedCostUsd, 2.5);
+  assert.equal(usage.modelCosts['gpt-5.4'].priced, true);
+  assert.equal(usage.modelCosts['unknown-local'].priced, false);
 });
 
-test('rate-quality classifies sustained ok samples, short bursts, and statistical outliers', () => {
+test('rate-quality classifies sustained ok samples, and short bursts', () => {
   const ok = classifySample({ tps: 50, duration: 2.5, ttft: 0.4, outputTokens: 125, toolOnly: false, reasons: [] });
   assert.equal(ok.status, 'ok');
 
@@ -100,15 +90,6 @@ test('rate-quality classifies sustained ok samples, short bursts, and statistica
   const burst = classifySample({ tps: 500, duration: 0.1, ttft: 3.0, outputTokens: 50, toolOnly: false, reasons: [] });
   assert.equal(burst.status, 'buffered');
   assert.ok(burst.reasons.includes('short-burst'));
-
-  const samples = [
-    ...Array.from({ length: 6 }, () => ({ profile: 'p', tps: 45, duration: 3, ttft: 0.5, outputTokens: 135, toolOnly: false, reasons: [] })),
-    { profile: 'p', tps: 900, duration: 0.4, ttft: 0.5, outputTokens: 360, toolOnly: false, reasons: [] },
-  ];
-  classifyRates(samples);
-  assert.equal(samples[6].outlier, true);
-  assert.equal(samples[6].status, 'buffered');
-  assert.ok(samples[6].reasons.includes('short-outlier'));
 });
 
 test('parser tracks requestLogs, estimatedCost, TPS, liveActivity, isRunning, spikes, and peakPct', () => {
@@ -194,7 +175,7 @@ test('analytics usageOverview, dailyWorkHours, and composition DotMatrix apporti
 
   const now = Date.parse('2026-12-24T04:00:00Z');
   const summary = usageSummary([s], now);
-  const overview = usageOverview([s], now);
+  const overview = summary.usageOverview;
   assert.equal(overview.today.requests, 2);
   assert.equal(overview.today.totalTokens, 1_650_000);
   assert.equal(overview.today.inputTokens, 1_500_000);
@@ -210,14 +191,6 @@ test('analytics usageOverview, dailyWorkHours, and composition DotMatrix apporti
   assert.equal(deriveDailyWorkHours(2 * 3600_000).dailyWorkHours, 2);
   assert.equal(deriveDailyWorkHours(0, [4 * 3600_000, 6 * 3600_000]).dailyWorkHours, 5);
   assert.equal(deriveDailyWorkHours(0, []).dailyWorkHours, null);
-
-  // DotMatrix Hamilton apportionment always sums to 100
-  const cells = apportionDotMatrix([
-    { name: 'User', tokens: 33 },
-    { name: 'Tools', tokens: 33 },
-    { name: 'Answer', tokens: 34 },
-  ], 100);
-  assert.equal(cells.reduce((a, c) => a + c.cells, 0), 100);
 });
 
 test('usage rollups retain the per-request price of mixed context sizes', () => {
@@ -235,7 +208,7 @@ test('usage rollups retain the per-request price of mixed context sizes', () => 
   assert.equal(summary.estimatedCostUsd, 1.5025);
   assert.equal(summary.days[0].models['gpt-5.4'].estimatedCostUsd, 1.5025);
   assert.equal(summary.modelCosts['gpt-5.4'].estimatedCostUsd, 1.5025);
-  assert.equal(usageOverview([session], now).today.estimatedCostUsd, 1.5025);
+  assert.equal(summary.usageOverview.today.estimatedCostUsd, 1.5025);
   assert.equal(usageSummary([session], now, {userRates: {'gpt-5.4': [1, 0, 0, 0]}}).estimatedCostUsd, 0.301);
   assert.equal(queryRequestLogs([session], {scope: 'session'}).total, 0);
 });

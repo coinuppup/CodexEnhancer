@@ -157,12 +157,6 @@ function usageDates(now) {
   return { today, weekStart: monday.toISOString().slice(0, 10), monthPrefix: today.slice(0, 7) };
 }
 
-export function usageOverview(sessions, now = Date.now(), options = {}) {
-  const { today, weekStart, monthPrefix } = usageDates(now);
-  const { days } = aggregateUsageDays(sessions, options);
-  return summarizeUsagePeriods(days, today, weekStart, monthPrefix);
-}
-
 export function usageSummary(sessions, now = Date.now(), options = {}) {
   const { today, weekStart, monthPrefix } = usageDates(now);
   const { days, modelCosts } = aggregateUsageDays(sessions, options);

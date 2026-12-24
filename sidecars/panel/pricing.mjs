@@ -295,42 +295,6 @@ export function estimateTokenCost(modelName, usage = {}, options = {}) {
   };
 }
 
-/**
- * Aggregate estimated USD cost across a dictionary or list of model token buckets.
- */
-export function estimateModelsCost(modelBuckets, options = {}) {
-  const entries = Array.isArray(modelBuckets)
-    ? modelBuckets.map(item => [item?.model || '', item])
-    : modelBuckets && typeof modelBuckets === 'object'
-      ? Object.entries(modelBuckets)
-      : [];
-
-  let totalUsd = 0, pricedModels = 0, unpricedModels = 0;
-  for (const [model, bucket] of entries) {
-    if (!bucket || typeof bucket !== 'object') continue;
-    const b = extractUsageBuckets(bucket);
-    if (!b) continue;
-    const hasTokens = b.uncached > 0 || b.cacheRead > 0 || b.cacheWrite > 0 || b.output > 0;
-    if (!hasTokens) continue;
-    const cost = estimateTokenCost(model, bucket, options);
-    if (cost) {
-      totalUsd += cost.totalUsd;
-      pricedModels++;
-    } else {
-      unpricedModels++;
-    }
-  }
-
-  return {
-    totalUsd: pricedModels > 0 ? totalUsd : null,
-    pricedModels,
-    unpricedModels,
-    hasPriced: pricedModels > 0,
-    complete: pricedModels > 0 && unpricedModels === 0,
-    estimated: true,
-  };
-}
-
 export function serializePriceRules(options = {}) {
   const day = normalizePricingDay(options?.date);
   return PUBLIC_PRICE_RULES.map(rule => {
@@ -345,15 +309,4 @@ export function serializePriceRules(options = {}) {
       ...(active.longAt && active.long ? { longAt: active.longAt, long: { ...active.long } } : {}),
     };
   });
-}
-
-export function formatUsd(amount, decimals = 2) {
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return '—';
-  if (decimals === 4) {
-    if (amount > 0 && amount < 0.0001) return '<$0.0001';
-    return `$${amount.toFixed(4)}`;
-  }
-  if (amount > 0 && amount < 0.01) return '<$0.01';
-  if (amount >= 100) return `$${amount.toFixed(0)}`;
-  return `$${amount.toFixed(decimals)}`;
 }

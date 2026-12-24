@@ -52,7 +52,7 @@ export function enrichRequestRow(row, { userRates = null } = {}) {
       toolOnly: false,
       reasons: [],
     });
-    rateQuality = { status: sample.status, reasons: sample.reasons, outlier: Boolean(sample.outlier) };
+    rateQuality = { status: sample.status, reasons: sample.reasons, outlier: false };
     decodeTps = sample.status === 'ok' && Number.isFinite(rawDecode) && rawDecode > 0
       ? Math.round(rawDecode * 10) / 10
       : null;

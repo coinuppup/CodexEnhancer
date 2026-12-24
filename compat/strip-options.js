@@ -228,15 +228,14 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
   function applyColors(){
     const themeApi=globalThis.__ceTheme;
     if(themeApi?.applyBarColors){
-      try{themeApi.applyBarColors(host,prefs);themeApi.applyBarColors(overlay,prefs);}catch{}
+      for(const el of [host,overlay])themeApi.applyBarColors(el,prefs,el.dataset.theme);
     }
-    for(const slot of COLOR_SLOTS){
-      const hex=normalizeHex(prefs.barColors[slot]);
-      for(const el of [host,overlay]){
-        if(hex)el.style.setProperty('--pulse-bar-'+slot,hex);
-        else el.style.removeProperty('--pulse-bar-'+slot);
-      }
-    }
+    const quotaHost=hooks.quotaHost;
+    if(!quotaHost)return;
+    const quotaColor=normalizeHex(prefs.barColors.quota);
+    if(quotaColor)quotaHost.style.setProperty('--pulse-bar-quota',quotaColor);
+    else quotaHost.style.removeProperty('--pulse-bar-quota');
+    quotaHost.dataset.preferredTheme=prefs.theme;
   }
 
   function apply(){
@@ -245,16 +244,9 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
     const cacheModeAttr=prefs.cacheChipMode==='tokens'?'total':prefs.cacheChipMode;
     for(const el of [host,overlay]){
       el.dataset.preferredTheme=prefs.theme;
-      el.dataset.visualStyle=prefs.barVisualStyle;
-      el.dataset.stripMode=prefs.stripMode;
-      el.dataset.speedStyle=prefs.speedStyle;
-      el.dataset.cacheChipMode=prefs.cacheChipMode;
-      el.dataset.cacheHitTone=prefs.cacheHitTone;
-      el.dataset.cacheHitTiers=String(prefs.cacheHitTiers);
     }
+    host.dataset.visualStyle=prefs.barVisualStyle;
     strip.dataset.cacheMode=cacheModeAttr;
-    strip.dataset.visualStyle=prefs.barVisualStyle;
-    strip.dataset.speedStyle=prefs.speedStyle;
     strip.dataset.cacheHitTone=prefs.cacheHitTone;
     strip.dataset.cacheHitTiers=String(prefs.cacheHitTiers);
     strip.dataset.density=density;
@@ -284,7 +276,7 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
     if(compact.parentNode!==strip)strip.append(compact);
   }
 
-  let footer=null;
+  let footer=null,topbarMode=null;
   const observed=new Set();
   const fallback=document.createElement('button');
   fallback.type='button';fallback.dataset.ceDashboardShortcut='';
@@ -300,14 +292,15 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
     const boundary=footer.getBoundingClientRect();
     const composer=footer.closest('[data-codex-composer-root],form');
     const outer=composer?.getBoundingClientRect()||boundary;
-    const left=Math.max(boundary.left,outer.left),right=Math.min(boundary.right,outer.right);
+    const left=Math.max(0,boundary.left,outer.left),right=Math.min(innerWidth,boundary.right,outer.right);
     const box=strip.getBoundingClientRect();
     if(box.left<left-1||box.right>right+1||strip.scrollWidth>strip.clientWidth+1)return false;
+    if(topbarMode==='fixed')return true;
     for(let line=host.parentElement;line;line=line.parentElement){
       if(line.clientWidth&&line.scrollWidth>line.clientWidth+1)return false;
       if(line===footer)break;
     }
-    for(const control of footer.querySelectorAll('button,[data-composer-navigation-target]')){
+    for(const control of footer.querySelectorAll('button,[role=button],[data-composer-navigation-target]')){
       if(control.hasAttribute('data-ce-dashboard-shortcut'))continue;
       const r=control.getBoundingClientRect();
       if(!r.width||!r.height||r.bottom<=box.top||r.top>=box.bottom)continue;
@@ -342,7 +335,13 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
     if(host.hasAttribute('data-no-room')){
       fallback.title=tr('打开用量仪表盘','Open usage dashboard','開啟用量儀表板');
       fallback.setAttribute('aria-label',fallback.title);
-      if(footer.previousElementSibling!==fallback)footer.before(fallback);
+      fallback.style.position=topbarMode==='fixed'?'fixed':'';
+      fallback.style.inset=topbarMode==='fixed'?'6px 120px auto auto':'';
+      if(topbarMode){
+        if(host.previousElementSibling!==fallback)host.before(fallback);
+      }else{
+        if(footer.previousElementSibling!==fallback)footer.before(fallback);
+      }
     }else fallback.remove();
     const isCollapsed=density==='icons'||density==='single';
     compact.textContent=isCollapsed?'‹':'›';
@@ -350,15 +349,15 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
   }
 
   const size=new ResizeObserver(fit);
-  function observe(frame){
+  function observe(frame,mode=null){
     footer=frame;
-    const targets=new Set([frame,frame.closest('[data-codex-composer-root],form'),
-      ...frame.querySelectorAll('button,[data-composer-navigation-target],[data-composer-leading-controls],[data-composer-trailing-controls]')].filter(Boolean));
+    topbarMode=mode;
+    const targets=new Set(mode==='fixed'?[frame]:[frame,frame.closest('[data-codex-composer-root],form'),
+      ...frame.querySelectorAll('button,[role=button],[data-composer-navigation-target],[data-composer-leading-controls],[data-composer-trailing-controls]')].filter(Boolean));
     for(const el of observed)if(!targets.has(el)){size.unobserve(el);observed.delete(el);}
     for(const el of targets)if(!observed.has(el)){observed.add(el);size.observe(el);}
-    fit();
   }
-  function detach(){size.disconnect();observed.clear();fallback.remove();footer=null;}
+  function detach(){size.disconnect();observed.clear();fallback.remove();footer=null;topbarMode=null;}
   signal.addEventListener('abort',detach,{once:true});
 
   function controls(container, { focusSetting = null, onLanguageChange = null } = {}){
@@ -591,16 +590,32 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
       cacheHitCold:tr('极低 (<20%)','Cold hit (<20%)','極低 (<20%)')
     };
     const colorDefaults={speed:'#007fce',token:'#007fce',quota:'#008bdd',context:'#64748b',cacheHit:'#007fce',cacheHitHigh:'#16a34a',cacheHitMid:'#315fc4',cacheHitLow:'#d97706',cacheHitCold:'#64748b'};
+    const themeColors={speed:'--fg',token:'--fg',quota:'--blue',context:'--muted',
+      cacheHit:prefs.cacheHitTone==='semantic'?'--pulse-success':'--blue',cacheHitHigh:'--pulse-success',
+      cacheHitMid:'--blue',cacheHitLow:'--pulse-warning',cacheHitCold:'--muted'};
+    const themeStyle=typeof getComputedStyle==='function'?getComputedStyle(host):null;
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=1;
+    const swatch=canvas.getContext?.('2d',{willReadFrequently:true});
     const colorGrid=mk('div','settings-color-grid');colorGrid.dataset.settingKey='barColors';
     for(const slot of COLOR_SLOTS){
       const row=mk('div','color-slot-row');
       const lbl=mk('span','',colorLabels[slot]);
       const picker=mk('input');
       picker.type='color';
-      picker.value=prefs.barColors[slot]||colorDefaults[slot];
+      let inherited=colorDefaults[slot];
+      const themeColor=themeStyle?.getPropertyValue(themeColors[slot]).trim();
+      if(themeColor&&swatch&&CSS.supports('color',themeColor)){
+        swatch.clearRect(0,0,1,1);
+        swatch.fillStyle=themeColor;
+        swatch.fillRect(0,0,1,1);
+        const bytes=swatch.getImageData(0,0,1,1).data;
+        if(bytes[3]>0)inherited='#'+Array.from(bytes.slice(0,3),byte=>byte.toString(16).padStart(2,'0')).join('');
+      }
+      picker.value=prefs.barColors[slot]||inherited;
       picker.setAttribute('aria-label',colorLabels[slot]);
       picker.onchange=()=>{const next={...prefs.barColors,[slot]:picker.value};update({barColors:next});};
-      const clr=mk('button','color-clear-btn','×');clr.type='button';clr.title=tr('恢复默认色','Reset color','恢復預設色');
+      const clr=mk('button','color-clear-btn','×');clr.type='button';clr.title=tr('跟随主题颜色','Use theme color','跟隨主題顏色');
       clr.hidden=!prefs.barColors[slot];
       clr.onclick=()=>{const next={...prefs.barColors};delete next[slot];update({barColors:next});controls(container,{focusSetting:'barColors',onLanguageChange});};
       row.append(lbl,picker,clr);
@@ -628,7 +643,6 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
   return {
     fit,observe,controls,detach,update,resetDefaults,
     get theme(){return prefs.theme;},
-    get prefs(){return {...prefs,barOrder:[...prefs.barOrder],barHidden:[...prefs.barHidden],barColors:{...prefs.barColors},autoExpandKinds:[...prefs.autoExpandKinds]};},
-    get density(){return density;}
+    get prefs(){return {...prefs,barOrder:[...prefs.barOrder],barHidden:[...prefs.barHidden],barColors:{...prefs.barColors},autoExpandKinds:[...prefs.autoExpandKinds]};}
   };
 };

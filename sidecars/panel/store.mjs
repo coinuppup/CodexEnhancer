@@ -1,5 +1,5 @@
 import { readMetadata } from './database.mjs';
-import { localDate, usageSummary, usageOverview, computeDailyWorkHours, descendants } from './analytics.mjs';
+import { localDate, usageSummary, computeDailyWorkHours, descendants } from './analytics.mjs';
 import { readdir, stat, open } from 'node:fs/promises';
 import { join, basename, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -208,6 +208,15 @@ export class Store {
     return summarizeLiveSessions(this.sessions(now), { now });
   }
 
+  quotaWorkHours(now = Date.now()) {
+    const day = localDate(now);
+    const cached = this.quotaWorkHoursCache;
+    if (cached?.day === day && cached.scan === this.updated) return cached.hours;
+    const hours = computeDailyWorkHours([...this.files.values()].map(file => file.state), now);
+    this.quotaWorkHoursCache = { day, scan: this.updated, hours };
+    return hours;
+  }
+
   pricing() {
     return {
       rules: serializePriceRules(),
@@ -268,8 +277,7 @@ export class Store {
     const accountId = accountSessionId && sessions.find(s => s.id === accountSessionId)?.accountId;
     const pricingOpts = { userRates: this.userRates };
     const usage = usageSummary(sessions, now, pricingOpts);
-    const overview = usage.usageOverview || usageOverview(sessions, now, pricingOpts);
-    const dailyWorkHours = usage.dailyWorkHours ?? computeDailyWorkHours(sessions, now);
+    const {usageOverview:overview,dailyWorkHours} = usage;
     const live = summarizeLiveSessions(sessions, { now });
 
     return {

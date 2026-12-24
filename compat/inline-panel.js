@@ -3,7 +3,8 @@ globalThis.__ceInlineBoot=(root,transport)=>{
   let session=null,tab='context',locale=localStorage.getItem('ce-locale')||'zh';
   let compView='pie',compValueMode='percent',hoveredSeg=null;
   let delta=false,error='',disposed=false,busy=false,drawer=false,settings=false,focusSetting=null;
-  let liveSessionsData=null,dailyWorkHours=24,liveFetchedAt=0;
+  let liveSessionsData=null,liveFetchedAt=0,liveRequest=null;
+  let polling=false,pollEpoch=0,timer,clock;
 
   const shortLocale=val=>{
     if(globalThis.__ceI18n?.shortLocale){
@@ -325,7 +326,7 @@ globalThis.__ceInlineBoot=(root,transport)=>{
   let account=null,quotaState='idle',readAt=0,quotaRequest=0;
   async function loadQuota(force=false){
     const p=prefs();
-    if(!force&&p.quotaFetch===false)return;
+    if(!polling||(!force&&p.quotaFetch===false))return;
     if(quotaState==='loading'||(!force&&Date.now()-readAt<(quotaState==='error'?15000:60000)))return;
     const request=++quotaRequest;
     quotaState='loading';readAt=Date.now();if(tab==='quota'&&!root.hidden)render();
@@ -343,29 +344,23 @@ globalThis.__ceInlineBoot=(root,transport)=>{
   }
 
   async function loadLiveSessions(force=false){
-    if(disposed)return;
+    if(disposed||!polling||liveRequest)return;
     const p=prefs();
     if(p.liveSessions===false){liveSessionsData=null;return;}
     if(!force&&Date.now()-liveFetchedAt<8000)return;
     liveFetchedAt=Date.now();
+    const epoch=pollEpoch;
+    const request=transport.liveSessions?.(force)??transport.call('liveSessions');
+    liveRequest=request;
     try{
-      const data=await transport.call('liveSessions');
-      if(disposed)return;
+      const data=await request;
+      if(disposed||epoch!==pollEpoch||prefs().liveSessions===false)return;
       if(data&&typeof data==='object'){
         liveSessionsData=data;
         transport.updateStrip?.(session,account,liveSessionsData);
-        if(tab==='live'&&!root.hidden)render();
-        return;
+        if(tab==='live')renderData();
       }
-    }catch{}
-    try{
-      const snap=await transport.call('snapshot');
-      if(disposed)return;
-      if(snap?.liveSessions)liveSessionsData=snap.liveSessions;
-      if(typeof snap?.dailyWorkHours==='number'&&Number.isFinite(snap.dailyWorkHours))dailyWorkHours=snap.dailyWorkHours;
-      transport.updateStrip?.(session,account,liveSessionsData);
-      if(tab==='live'&&!root.hidden)render();
-    }catch{}
+    }catch{}finally{if(liveRequest===request)liveRequest=null;}
   }
 
   function render(){
@@ -379,7 +374,7 @@ globalThis.__ceInlineBoot=(root,transport)=>{
       resetTz:p.quotaResetTz||'auto',
       showForecast:p.quotaForecast!==false,
       quotaFetch:p.quotaFetch!==false,
-      dailyWorkHours
+      dailyWorkHours:account?.dailyWorkHours
     };
     const footer=tab==='context'
       ?`<footer><div class="segmented" aria-label="${tr('语言','Language','語言')}">${['en','zh','tw'].map((key,i)=>btn(['EN','简','繁'][i],'locale:'+key,lang===key)).join('')}</div><div class="footer-actions">${btn(tr('仪表盘','Dashboard','儀表板'),'dashboard')}${btn('⚙ '+t(16),'settings',settings)}</div></footer>`
@@ -406,8 +401,16 @@ globalThis.__ceInlineBoot=(root,transport)=>{
   }
 
   let activeId,revision=0;
+  function renderData(){
+    if(root.hidden)return;
+    if(tab==='context'&&settings&&root.querySelector('.inline-settings'))return;
+    const focused=root.getRootNode?.()?.activeElement;
+    if(focused&&root.contains?.(focused))return;
+    render();
+  }
+
   async function refresh(){
-    if(disposed)return;
+    if(disposed||!polling)return;
     const id=transport.currentId();
     if(id!==activeId){activeId=id;revision++;busy=false;session=null;error='';transport.updateStrip?.(null,account,liveSessionsData);render();}
     if(id||(tab==='quota'&&!root.hidden))void loadQuota();
@@ -417,8 +420,8 @@ globalThis.__ceInlineBoot=(root,transport)=>{
     try{
       const next=await transport.call('session',{id});
       if(disposed||request!==revision||id!==transport.currentId())return;
-      session=next;error='';transport.updateStrip?.(session,account,liveSessionsData);render();
-    }catch(e){if(!disposed&&request===revision){error=e.message;render();}}
+      session=next;error='';transport.updateStrip?.(session,account,liveSessionsData);renderData();
+    }catch(e){if(!disposed&&request===revision){error=e.message;renderData();}}
     finally{if(request===revision)busy=false;}
   }
 
@@ -467,7 +470,7 @@ globalThis.__ceInlineBoot=(root,transport)=>{
   }
 
   root.addEventListener('click',async event=>{
-    const speedBtn=event.target.closest('[data-speed-style]');
+    const speedBtn=event.target.closest('button[data-speed-style]');
     if(speedBtn){transport.options?.update({speedStyle:speedBtn.dataset.speedStyle});render();return;}
     const compModeBtn=event.target.closest('[data-comp-mode]');
     if(compModeBtn){compValueMode=compModeBtn.dataset.compMode;render();return;}
@@ -484,7 +487,6 @@ globalThis.__ceInlineBoot=(root,transport)=>{
     const action=actionEl?.dataset.action;
     if(!action)return;
     try{
-      if(action==='close'){transport.close();return;}
       if(action.startsWith('locale:')){
         locale=action.slice(7);lang=shortLocale(locale);
         localStorage.setItem('ce-locale',locale);
@@ -521,18 +523,32 @@ globalThis.__ceInlineBoot=(root,transport)=>{
     if(tab==='quota')void loadQuota();
     if(tab==='live')void loadLiveSessions(true);
   };
-  render();void refresh();
-  const timer=setInterval(refresh,4000);
-  const clock=setInterval(()=>{
+  function updateCountdowns(){
+    if(root.hidden)return;
     for(const el of root.querySelectorAll('[data-reset]')){
       const mode=el.dataset.resetMode||'countdown';
       const tz=el.dataset.resetTz||'auto';
       const sec=Number(el.dataset.reset);
       el.textContent=globalThis.ceQuotaView.formatReset(sec,mode,tz,locale);
     }
-  },1000);
+  }
+  function setPolling(active){
+    if(active===polling)return;
+    polling=active;pollEpoch++;
+    if(active){
+      void refresh();
+      timer=setInterval(refresh,4000);
+      clock=setInterval(updateCountdowns,1000);
+    }else{
+      clearInterval(timer);clearInterval(clock);
+      revision++;busy=false;liveRequest=null;liveFetchedAt=0;
+      if(quotaState==='loading'){quotaRequest++;quotaState='idle';readAt=0;}
+    }
+  }
+  transport.setPolling=setPolling;
+  render();setPolling(transport.isActive?.()??true);
   return ()=>{
-    disposed=true;abort.abort();clearInterval(timer);clearInterval(clock);
-    delete transport.refreshThread;delete transport.showCard;delete transport.renderPopover;delete transport.showSettings;
+    disposed=true;abort.abort();setPolling(false);
+    delete transport.refreshThread;delete transport.showCard;delete transport.renderPopover;delete transport.showSettings;delete transport.setPolling;
   };
 };

@@ -11,6 +11,17 @@
  globalThis.__ceResolve=(id,data,error)=>{const p=pending.get(id);if(!p)return;clearTimeout(p.timer);pending.delete(id);error?p.reject(new Error(error)):p.resolve(data);};
  const composer=globalThis.codexComposer,{slot,thread}=composer;
  const instances=new Map();
+ let liveResult,liveFetchedAt=0,liveRequest;
+ function sharedLiveSessions(force=false){
+   if(liveRequest)return liveRequest;
+   if(!force&&liveResult&&Date.now()-liveFetchedAt<8000)return Promise.resolve(liveResult);
+   liveRequest=call('liveSessions').then(value=>{
+     liveResult=value;
+     liveFetchedAt=Date.now();
+     return value;
+   }).finally(()=>{liveRequest=null;});
+   return liveRequest;
+ }
  const editor=()=>composer.paletteOwner?.()||composer.editor();
  const selected=()=>instances.get(composer.root(editor()));
  const transport=globalThis.__ceTransport={
@@ -81,6 +92,7 @@
    const panel=document.createElement('section');panel.className='inline-popover';panel.hidden=true;panel.style.pointerEvents='auto';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Codex context dashboard');portal.append(panel);document.body.append(overlay);
 
    const options=globalThis.installCodexStripOptions(strip,overlay,abort.signal,syncTheme,()=>local.openDashboard('Session'),{
+     quotaHost:leftHost,
      onPlacementChange:()=>{if(input)mount(input,host.id==='codex-enhancer');},
      onPrefsChange:p=>{
        syncAutoExpand(p);
@@ -126,13 +138,24 @@
        else if(activeCard==='quota'&&options.prefs.quotaMount==='left'&&leftHost.isConnected)anchor=leftBtn;
        else anchor=strip.querySelector(`[data-card="${activeCard||'context'}"]`)||strip;
      }
-     const rect=anchor.getBoundingClientRect();
+     let rect=anchor.getBoundingClientRect();
+     if(!rect.width||!rect.height){
+       rect=strip.getBoundingClientRect();
+       if(!rect.width||!rect.height){close();return;}
+     }
+     const bounds=input&&composer.pane(input)?.getBoundingClientRect();
+     const anchorX=rect.left+rect.width/2;
+     const inPane=bounds&&bounds.width>0&&anchorX>=bounds.left&&anchorX<=bounds.right;
+     const left=Math.max(0,inPane?bounds.left:0)+12;
+     const right=Math.min(innerWidth,inPane?bounds.right:innerWidth)-12;
+     panel.style.maxWidth=Math.max(0,right-left)+'px';
      const above=Math.max(0,rect.top-20);
      const below=Math.max(0,innerHeight-rect.bottom-20);
-     const openBelow=above<160&&below>above;
+     const contentHeight=panel.scrollHeight+panel.offsetHeight-panel.clientHeight;
+     const openBelow=contentHeight>above&&below>above;
      panel.style.maxHeight=(openBelow?below:above)+'px';
      const width=panel.offsetWidth;
-     panel.style.left=Math.max(12,Math.min(innerWidth-width-12,rect.right-width))+'px';
+     panel.style.left=Math.max(left,Math.min(right-width,rect.right-width))+'px';
      panel.style.bottom=openBelow?'auto':Math.max(12,innerHeight-rect.top+8)+'px';
      panel.style.top=openBelow?Math.max(12,rect.bottom+8)+'px':'auto';
    }
@@ -150,14 +173,15 @@
        host.dataset.placement=placement||'inline';
        if(topbarMode)host.dataset.topbarMode=topbarMode;else delete host.dataset.topbarMode;
        if(host.parentNode!==line||(before&&host.nextSibling!==before))line.insertBefore(host,before);
-       if(footer&&placement!=='topbar')options.observe(footer);else options.detach();
+       if(placement==='topbar')options.observe(topbarMode==='fixed'?document.documentElement:line,topbarMode);
+       else if(footer)options.observe(footer);
+       else options.detach();
      }else{host.remove();options.detach();}
 
      // Mount left quota ring if requested and anchor exists; otherwise fall back to bar.
      const leftAnchor=prefs.quotaMount==='left'&&input?composer.quotaLeftSlot?.(input):null;
      if(leftAnchor&&!prefs.barHidden.includes('quota')){
        host.dataset.quotaLeft='true';
-       leftHost.dataset.visualStyle=prefs.barVisualStyle;
        if(leftHost.parentNode!==leftAnchor.line||(leftAnchor.before&&leftHost.nextSibling!==leftAnchor.before)){
          leftAnchor.line.insertBefore(leftHost,leftAnchor.before);
        }
@@ -170,8 +194,9 @@
      if(changed||sessionChanged){
        close();lastThread=id;
        turnCards.clear();
-       local.refreshThread?.();
      }
+     local.setPolling?.(Boolean(input)&&!document.hidden);
+     if(input&&(changed||sessionChanged))local.refreshThread?.();
      palette.mount(input,primary);
      options.fit();
      layout();
@@ -194,6 +219,8 @@
    };
    const local={
      call:(...args)=>transport.call(...args),compact,close,layout,options,
+     liveSessions:sharedLiveSessions,
+     isActive:()=>Boolean(input)&&!document.hidden,
      theme:()=>host.dataset.theme,currentId:()=>thread(input),
      openDashboard:(view,sessionId)=>transport.openDashboard?.(view,sessionId?()=>sessionId:local.currentId),
      openSettings:(focusSetting=null,anchor=null)=>{
@@ -324,13 +351,10 @@
        if(value.textContent!==main)value.textContent=main;
        if(tail.textContent!==extra)tail.textContent=extra;
        if(card==='tokens'){
-         if(rate==null){delete tail.dataset.tone;tail.style.removeProperty('--hit-tier-color');}
+         if(rate==null){delete tail.dataset.tone;}
          else{
            const tone=rate>=80?'high':rate>=50?'mid':rate>=20?'low':'cold';
            tail.dataset.tone=tone;
-           const resolved=prefs.cacheHitTiers?globalThis.__ceTheme?.resolveCacheHitColor?.(rate,prefs):null;
-           if(resolved)tail.style.setProperty('--hit-tier-color',resolved);
-           else tail.style.removeProperty('--hit-tier-color');
          }
        }
        if(card==='quota')paintQuotaTarget(button,view,account,barMode);
@@ -450,6 +474,7 @@
  });
  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-composer-rows','data-composer-layout','data-app-shell-active-page','data-above-composer-conversation-id','data-app-action-sidebar-thread-selected','data-thread-id','data-conversation-id','data-workspace-root','data-project-root','hidden','inert','aria-hidden']});
  document.addEventListener('focusin',schedule,{signal:abort.signal});
+ document.addEventListener('visibilitychange',reconcile,{signal:abort.signal});
  const timer=setInterval(reconcile,1500);
  globalThis.__ceCleanup=()=>{
    clearInterval(timer);observer.disconnect();cancelAnimationFrame(frame);abort.abort();

@@ -396,15 +396,6 @@
     root.classList.add(embedded ? 'embedded-dashboard' : 'standalone-dashboard');
 
     const ui = (zh, en, tw = zh) => (locale === 'en' ? en : locale === 'tw' ? tw : zh);
-    const tx = (i18nKey, zh, en, tw = zh) => {
-      if (globalThis.__ceI18n?.t) {
-        try {
-          const hit = globalThis.__ceI18n.t(i18nKey, {}, fullLocaleCode);
-          if (hit && hit !== i18nKey) return hit;
-        } catch {}
-      }
-      return ui(zh, en, tw);
-    };
     const label = key => ({
       'Daily/Weekly': ui('每日 / 每周', 'Daily / Weekly', '每日 / 每週'),
       'By model': ui('按模型', 'By model', '按模型'),
@@ -831,7 +822,7 @@
         resetTz: prefs.quotaResetTz,
         showForecast: prefs.quotaForecast,
         quotaFetch: prefs.quotaFetch,
-        dailyWorkHours: snapshot?.dailyWorkHours,
+        dailyWorkHours: quotaAccount?.dailyWorkHours ?? snapshot?.dailyWorkHours,
         showControls: true,
       };
       const mainHtml = globalThis.ceQuotaView

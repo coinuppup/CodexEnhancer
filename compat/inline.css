@@ -3,6 +3,22 @@
 :host([data-preferred-theme=light]){--fg:#202124;--muted:#585b61;--bg:#fafafa;--surface:#ededed;--line:#d6d6d6;--blue:#0075b8;--pulse-bolt:#d97706;--pulse-success:#16a34a;--pulse-warning:#d97706;--pulse-danger:#dc3545;color-scheme:light}
 :host([data-preferred-theme=dark]){--fg:#eceef2;--muted:#adb2bc;--bg:#232529;--surface:#34363c;--line:#464950;--blue:#58b4ef;--pulse-bolt:#fbbf24;--pulse-success:#4ade80;--pulse-warning:#f59e0b;--pulse-danger:#f87171;color-scheme:dark}
 :host{--pulse-foreground:var(--fg);--pulse-card:var(--bg);--pulse-background:var(--bg);--pulse-muted:var(--muted);--pulse-label:var(--muted);--pulse-emphasis:var(--blue);--pulse-accent:var(--blue);--pulse-track:var(--line);--pulse-separator:var(--line);--pulse-border:var(--line);--pulse-control:var(--surface);--pulse-subtle:var(--muted)}
+:host{--ce-popover-default:#fff;--ce-font:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-family:var(--ce-font)}
+:host([data-theme=dark]){--ce-popover-default:#151515}
+:host([data-preferred-theme=auto]){
+  --fg:var(--color-token-text-primary,light-dark(#202124,#eceef2));
+  --muted:var(--color-token-text-secondary,light-dark(#68696b,#adb2bc));
+  --bg:var(--color-token-bg-primary,var(--ce-popover-default));
+  --surface:var(--color-token-interactive-bg-secondary-hover,light-dark(#ededed,#34363c));
+  --line:var(--color-token-border-default,light-dark(#d6d6d6,#464950));
+  --blue:var(--color-text-accent,var(--codex-theme-accent-color,light-dark(#007fce,#58b4ef)));
+  --pulse-success:var(--app-color-accent-green,light-dark(#16a34a,#4ade80));
+  --pulse-warning:var(--app-color-accent-orange,light-dark(#d97706,#f59e0b));
+  --pulse-danger:var(--app-color-accent-red,light-dark(#dc3545,#f87171));
+  --pulse-ring-track:var(--line);
+  --ce-font:var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+  --ce-popover-tint:var(--color-token-bg-primary,transparent);
+}
 *{box-sizing:border-box}
 button{font:inherit;color:inherit;cursor:pointer;border:1px solid transparent;background:var(--surface);border-radius:7px;padding:5px 8px;white-space:nowrap}
 button:hover{filter:brightness(.95)}
@@ -51,10 +67,10 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline
 
 .strip [data-card=tokens] .chip-extra{color:var(--pulse-bar-cacheHit,var(--blue));font-weight:600}
 .strip[data-cache-hit-tone=semantic] [data-card=tokens] .chip-extra{color:var(--pulse-bar-cacheHit,var(--pulse-success))}
-.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=high]{color:var(--hit-tier-color,var(--pulse-bar-cacheHitHigh,var(--pulse-success)))}
-.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=mid]{color:var(--hit-tier-color,var(--pulse-bar-cacheHitMid,var(--blue)))}
-.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=low]{color:var(--hit-tier-color,var(--pulse-bar-cacheHitLow,var(--pulse-warning)))}
-.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=cold]{color:var(--hit-tier-color,var(--pulse-bar-cacheHitCold,var(--muted)))}
+.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=high]{color:var(--pulse-bar-cacheHitHigh,var(--pulse-success))}
+.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=mid]{color:var(--pulse-bar-cacheHitMid,var(--blue))}
+.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=low]{color:var(--pulse-bar-cacheHitLow,var(--pulse-warning))}
+.strip[data-cache-hit-tiers=true] [data-card=tokens] .chip-extra[data-tone=cold]{color:var(--pulse-bar-cacheHitCold,var(--muted))}
 .strip .chip-extra:empty{display:none}
 .strip [data-card=tokens] .chip-extra:not(:empty)::before{content:'· ';color:var(--muted);font-weight:400}
 .strip[data-cache-mode=total] [data-card=tokens] .chip-extra,
@@ -79,7 +95,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline
 
 /* Context ring & speed bolt icon */
 .usage-ring{width:12px;height:12px;border-radius:50%;background:conic-gradient(var(--blue) var(--fill,0%),var(--line) 0);mask:radial-gradient(circle,transparent 47%,#000 52%);flex:none}
-.strip [data-card=context] .usage-ring{--blue:var(--pulse-bar-context,#98a7b4)}
+.strip [data-card=context] .usage-ring{--blue:var(--pulse-bar-context,var(--muted))}
 .strip [data-card=context][data-alert=warning] .usage-ring{--blue:var(--pulse-warning)}
 .strip [data-card=context][data-alert=danger] .usage-ring{--blue:var(--pulse-danger)}
 .speed-badge-svg{width:14px;height:10px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
@@ -103,8 +119,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline
 .strip[data-density=single] :is([data-toggle],[data-live-chip],[data-card]:not([data-card=context])){display:none}
 
 /* Popover dialog */
-.inline-popover{position:fixed;width:min(346px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 8px 26px var(--pulse-shadow);z-index:2147483001;scrollbar-width:thin;font:12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
-:host([data-theme=dark]) .inline-popover{background:#151515}
+.inline-popover{position:fixed;width:min(346px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background-color:var(--ce-popover-default);background-image:linear-gradient(var(--ce-popover-tint,transparent),var(--ce-popover-tint,transparent));border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 8px 26px var(--pulse-shadow);z-index:2147483001;scrollbar-width:thin;font:12px/1.4 var(--ce-font);font-variant-numeric:tabular-nums}
 .inline-popover[hidden]{display:none}
 .inline-popover[data-card=quota]{width:min(420px,calc(100vw - 24px))}
 .inline-popover .heading svg,.quota-name svg,.strip svg,.hero-label svg,.speed-hero-label svg{display:inline-block;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}

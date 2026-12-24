@@ -28,22 +28,6 @@ export async function staticBase(home) {
 
 const slug = name => String(name || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'other';
 
-export function apportionDotMatrix(groups, totalCells = 100) {
-  const safeTotal = Math.max(1, Number.isInteger(totalCells) ? totalCells : 100);
-  const valid = (groups || []).filter(g => (g?.tokens || g?.weight || 0) > 0);
-  const sum = valid.reduce((a, g) => a + (g.tokens || g.weight || 0), 0);
-  if (!valid.length || sum <= 0) return [];
-  const raw = valid.map((g, idx) => {
-    const exact = ((g.tokens || g.weight || 0) / sum) * safeTotal;
-    const base = Math.floor(exact);
-    return { idx, name: g.name, key: g.key || slug(g.name), base, rem: exact - base };
-  });
-  let left = safeTotal - raw.reduce((a, x) => a + x.base, 0);
-  const byRem = [...raw].sort((a, b) => b.rem - a.rem || a.idx - b.idx);
-  for (let i = 0; i < left && i < byRem.length; i++) byRem[i].base++;
-  return raw.map(x => ({ name: x.name, key: x.key, cells: x.base }));
-}
-
 export function composition(s, _base) {
   const groups = Object.entries(s.weights || {}).map(([name, weight]) => ({ name, key: slug(name), weight }));
   if (!groups.length) groups.push({ name: 'Unattributed', key: 'unattributed', weight: 1 });

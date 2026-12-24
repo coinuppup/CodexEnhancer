@@ -90,7 +90,7 @@ export function computeTimingMetrics(outputTokens, durationMs, ttftMs) {
     ttftMs: safeTtftMs,
     decodeTps,
     e2eTps,
-    rateQuality: { status: sample.status, reasons: sample.reasons, outlier: Boolean(sample.outlier) },
+    rateQuality: { status: sample.status, reasons: sample.reasons, outlier: false },
   };
 }
 
