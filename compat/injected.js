@@ -221,6 +221,10 @@
      call:(...args)=>transport.call(...args),compact,close,layout,options,
      liveSessions:sharedLiveSessions,
      isActive:()=>Boolean(input)&&!document.hidden,
+     jumpToThread:async id=>{
+       if(!composer.openThread(id))await transport.call('openThread',{id});
+       close();
+     },
      theme:()=>host.dataset.theme,currentId:()=>thread(input),
      openDashboard:(view,sessionId)=>transport.openDashboard?.(view,sessionId?()=>sessionId:local.currentId),
      openSettings:(focusSetting=null,anchor=null)=>{

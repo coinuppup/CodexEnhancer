@@ -287,7 +287,7 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
   fallback.append(ring);
   fallback.onclick=openDashboard;
 
-  function fits(){
+  function fits(nativeRings){
     if(!footer)return true;
     const boundary=footer.getBoundingClientRect();
     const composer=footer.closest('[data-codex-composer-root],form');
@@ -296,6 +296,12 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
     const box=strip.getBoundingClientRect();
     if(box.left<left-1||box.right>right+1||strip.scrollWidth>strip.clientWidth+1)return false;
     if(topbarMode==='fixed')return true;
+    for(const ring of nativeRings){
+      if(!globalThis.codexComposer.visible(ring))return false;
+      const r=ring.getBoundingClientRect();
+      if(r.right>right+1||r.left<left-1||
+        (r.bottom>box.top&&r.top<box.bottom&&r.left<box.right-1&&r.right>box.left+1))return false;
+    }
     for(let line=host.parentElement;line;line=line.parentElement){
       if(line.clientWidth&&line.scrollWidth>line.clientWidth+1)return false;
       if(line===footer)break;
@@ -327,9 +333,18 @@ globalThis.installCodexStripOptions = (strip, overlay, signal, onThemeChange, op
       return;
     }
     const tiers=prefs.stripMode==='minimal'?MINIMAL_TIERS:FULL_TIERS;
+    let nativeRings=[];
+    if(!topbarMode&&host.dataset.placement==='inline'){
+      const rings=globalThis.codexComposer?.contextRings(footer)||[];
+      if(rings.length){
+        host.setAttribute('data-no-room','');
+        nativeRings=rings.filter(globalThis.codexComposer.visible);
+        host.removeAttribute('data-no-room');
+      }
+    }
     for(const mode of tiers){
       strip.dataset.density=density=mode;
-      if(fits())break;
+      if(fits(nativeRings))break;
       if(mode==='single')host.setAttribute('data-no-room','');
     }
     if(host.hasAttribute('data-no-room')){

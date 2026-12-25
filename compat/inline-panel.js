@@ -306,7 +306,7 @@ globalThis.__ceInlineBoot=(root,transport)=>{
         const activity=actObj?.label||actObj?.tool||(typeof item.activity==='string'&&item.activity?item.activity:tr('运行中','Running','運行中'));
         const ctxPct=typeof item.contextPct==='number'&&Number.isFinite(item.contextPct)?Math.round(item.contextPct)+'%':null;
         return `<div class="live-item">
-          <div class="live-item-top"><span class="live-dot" aria-hidden="true"></span><strong class="live-item-title">${esc(item.title||item.id||'Session')}</strong>${ctxPct?`<span class="live-item-pct">${ctxPct}</span>`:''}</div>
+          <div class="live-item-top"><span class="live-dot" aria-hidden="true"></span><button type="button" class="live-item-title" data-action="jump-live" data-session-id="${esc(item.id||'')}" title="${tr('打开对话','Open conversation','開啟對話')}">${esc(item.title||item.id||'Session')}</button>${ctxPct?`<span class="live-item-pct">${ctxPct}</span>`:''}</div>
           <div class="live-item-meta"><span>${esc(item.model||'')}</span><span>${esc(activity)}</span></div>
           <div class="live-item-actions"><button type="button" class="mini-pill-btn" data-action="inspect-live" data-session-id="${esc(item.id||'')}">${t(37)} ›</button></div>
         </div>`;
@@ -506,6 +506,8 @@ globalThis.__ceInlineBoot=(root,transport)=>{
       }else if(action==='inspect-live'){
         const sid=actionEl.dataset.sessionId;
         await transport.openDashboard?.('Session',sid||undefined);return;
+      }else if(action==='jump-live'){
+        await transport.jumpToThread(actionEl.dataset.sessionId);return;
       }else if(action==='compact'){
         error=transport.compact();
       }else if(action==='refresh'){

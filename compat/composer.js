@@ -37,25 +37,39 @@ globalThis.codexComposer = (() => {
     const primary=items.filter(main);
     return primary.length===1?primary[0]:null;
   }
+  function openThread(value){
+    const target=id(value);
+    if(!target)return false;
+    const rows=document.querySelectorAll('[data-app-action-sidebar-thread-id][data-app-action-sidebar-thread-host-id="local"]');
+    const row=[...rows].find(node=>id(node.dataset.appActionSidebarThreadId)===target&&visible(node)&&!node.matches(':disabled,[aria-disabled="true"]'));
+    if(!row)return false;
+    row.click();
+    return true;
+  }
+  function contextRings(scope){
+    const trailing=scope.matches('[data-composer-trailing-controls]')?scope:
+      scope.querySelector('[data-composer-trailing-controls]')||scope;
+    const rings=trailing.querySelectorAll('[data-testid*="context-usage"],[aria-label]:is([role="img"],[role="progressbar"],[data-state])');
+    return [...rings].filter(node=>!node.closest('[hidden],[inert],[aria-hidden="true"]')&&
+      (node.matches('[data-testid*="context-usage"]')||node.querySelector('svg circle[stroke-dashoffset]')||
+       /context\s*(?:window|usage)|上下文|コンテキスト|컨텍스트/i.test(node.getAttribute('aria-label')||'')&&node.querySelector('svg')));
+  }
   function inlineSlot(el) {
     const footer=el?.closest('[data-composer-footer-responsive]')||
       el?.closest('[data-codex-composer-root]')?.querySelector('[data-composer-footer-responsive]');
     if(footer){
       const trailing=footer.querySelector('[data-composer-trailing-controls]');
       const model=[...(trailing?.querySelectorAll('[data-composer-navigation-target="model"],[data-composer-navigation-target="reasoning"]')||[])].find(visible);
+      const rings=contextRings(footer);
       // The native ring shares the model row. Insert the strip ahead of both
       // so the ring stays at the right edge of the metrics without moving it.
       for(let before=model;before&&before!==trailing;before=before.parentElement){
         const line=before.parentElement,css=getComputedStyle(line);
-        if(css.display.includes('flex')&&css.flexDirection==='row'&&css.justifyContent.includes('end')){
+        if(css.display.includes('flex')&&css.flexDirection==='row'){
           for(let sibling=before.previousElementSibling;sibling;sibling=sibling.previousElementSibling){
-            const arc=sibling.querySelector('[role="img"][aria-label][data-state] svg circle[stroke-dashoffset]');
-            if(visible(arc?.closest('[role="img"]'))){
-              before=sibling;
-              break;
-            }
+            if(rings.some(ring=>sibling.contains(ring)))return {line,before:sibling,footer,placement:'inline'};
           }
-          return {line,before,footer,placement:'inline'};
+          if(css.justifyContent.includes('end'))return {line,before,footer,placement:'inline'};
         }
       }
       const line=trailing?.firstElementChild;
@@ -180,5 +194,5 @@ globalThis.codexComposer = (() => {
     if(!el.closest('[data-rail-home-surface="local-thread"]'))return null;
     return unique(document,'[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-host-id="local"]','data-app-action-sidebar-thread-id');
   }
-  return {editor,editors,root:composerRoot,pane,main,owns,slot,quotaLeftSlot,thread,workspace};
+  return {editor,editors,root:composerRoot,pane,main,owns,slot,quotaLeftSlot,thread,workspace,openThread,contextRings,visible};
 })();

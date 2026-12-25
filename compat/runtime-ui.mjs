@@ -2,8 +2,23 @@ import { projectFiles } from './project-files.mjs';
 import { preferences } from './preferences.mjs';
 import { quotaReader } from '../sidecars/panel/account-quota.mjs';
 import { readFile, realpath } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 export const BINDING = '__codexEnhancerCallV1';
+const run = promisify(execFile);
+
+async function openCodexThread(id) {
+  const url = `codex://threads/${id}`;
+  if (process.platform === 'darwin') {
+    await run('/usr/bin/open', ['-b', 'com.openai.codex', url], { timeout: 5000 });
+  } else if (process.platform === 'win32') {
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${url}'`],
+      { windowsHide: true, timeout: 5000 });
+  } else {
+    throw new Error('Open this conversation from the Codex sidebar.');
+  }
+}
 
 const SUPPORTED_LOCALE_VALUES = new Set([
   'en',
@@ -135,6 +150,7 @@ export async function dispatchRpcMethod(q, ctx) {
     granted,
     grantDocument,
     loadQuota,
+    openThread = openCodexThread,
     requestLogs,
     liveSessions,
     pricing,
@@ -173,6 +189,12 @@ export async function dispatchRpcMethod(q, ctx) {
   if (q.method === 'fileProjects') return await files.projects(q.args?.thread ? store.detail(q.args.thread)?.cwd : null, q.args?.workspace);
   if (q.method === 'projectFolder') return await files.list(q.args);
   if (q.method === 'chooseProjectFolder') return await files.choose();
+  if (q.method === 'openThread') {
+    const id = q.args?.id;
+    if (typeof id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) throw new Error('Invalid conversation ID');
+    await openThread(id);
+    return true;
+  }
   if (q.method === 'parentProjectFolder') return files.parent(q.args);
   if (q.method === 'removeProjectFolder') { await files.remove(q.args?.root); return true; }
   if (q.method === 'restoreProjectFolders') { await files.restore(); return true; }
@@ -250,6 +272,7 @@ export async function startRuntime(store, {
   preferenceFile,
   files = projectFiles({ roots }),
   loadQuota = quotaReader(),
+  openThread = openCodexThread,
   requestLogs = null,
   liveSessions = null,
   pricing = null,
@@ -321,6 +344,7 @@ export async function startRuntime(store, {
           granted,
           grantDocument,
           loadQuota,
+          openThread,
           requestLogs,
           liveSessions,
           pricing,

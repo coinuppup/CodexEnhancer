@@ -74,7 +74,8 @@ dl.stats-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px
 .live-list{display:flex;flex-direction:column;gap:8px;margin-top:4px}
 .live-item{padding:7px 8px;border:1px solid var(--pulse-separator);border-radius:8px;background:color-mix(in srgb,var(--pulse-control) 45%,transparent);display:flex;flex-direction:column;gap:4px}
 .live-item-top{display:flex;align-items:center;gap:6px;min-width:0}
-.live-item-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.live-item-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start;font-size:12px;font-weight:650;background:transparent;padding:2px 4px}
+.live-item-title:hover{background:var(--pulse-hover);text-decoration:underline}
 .live-item-pct{font-size:11px;font-weight:600;color:var(--pulse-muted)}
 .live-item-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--pulse-muted)}
 .live-item-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
